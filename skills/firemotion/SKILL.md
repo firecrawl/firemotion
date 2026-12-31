@@ -1,6 +1,6 @@
 ---
 name: firemotion
-description: Make a motion graphic (headline, number, bar chart, highlighted quote, annotated screenshot, falling object with a playful title, pixel word) as an MP4 or see-through MOV, landscape, vertical or square. Use when a video needs a graphic, title, chart or cutaway.
+description: Make a motion graphic (headline, number, bar chart, highlighted quote, annotated screenshot, falling object with a playful title, Vox-style photo collage, pixel word) as an MP4 or see-through MOV, landscape, vertical or square. Use when a video needs a graphic, title, chart or cutaway.
 ---
 
 # Firemotion
@@ -17,6 +17,7 @@ Use the MCP tools if they are connected, otherwise the CLI (`src/cli.ts help` in
 - A claim: `headline`. A claim with one number: `big-number`. Several numbers: `bar-chart`.
 - Someone else's words: `highlight`. Evidence you have a picture of: `annotate`.
 - Something went wrong, a deadline, an idea, or a playful title: `drop`. Pick the `object` that fits the words: clock for time, mug for accidents or mornings, bulb for ideas. Two to five words look best.
+- A person, product or place the video is about, and you have a photo: `collage`. Set `x` and `y` to the eyes, or the most telling part, and check them on a still. Use a photo you have the right to use, at least 1000 pixels wide.
 - See-through over footage: set `background` to false and save as `.mov` (2D only).
 
 ## Making it good
@@ -27,7 +28,7 @@ Use the MCP tools if they are connected, otherwise the CLI (`src/cli.ts help` in
 - Highlight one bar, the one being talked about.
 - `format: vertical` for Shorts and Reels. The layout is redone for it, so check it separately.
 - Every preset has one fixed look. Pick by content first, then by mood. `accent` is the only colour setting: use it for a brand, the same one across a video.
-- `highlight` and `annotate` move 12 times a second like cut paper; the rest move smoothly.
+- `highlight`, `annotate` and `collage` move 12 times a second like cut paper; the rest move smoothly.
 - Leave at least a second of stillness at the end for reading: raise `seconds` for longer text.
 - Numbers show exactly as you write them ("$1,204", "99.9%"). Write only numbers you can source.
 - Render 3D with `quality: draft` until the framing is right, then remove it for the final.

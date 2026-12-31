@@ -1,6 +1,6 @@
 # Firemotion
 
-Motion graphics for agents: 7 presets, 2D and 3D, each with a look of its own, landscape, vertical or square, used through a CLI or MCP. An agent changes settings, never code, so a new 2D video takes 1 to 6 seconds. Built on [Bloodshot](https://github.com/anomalyco/bloodshot).
+Motion graphics for agents: 8 presets, 2D and 3D, each with a look of its own, landscape, vertical or square, used through a CLI or MCP. An agent changes settings, never code, so a new 2D video takes 1 to 6 seconds. Built on [Bloodshot](https://github.com/anomalyco/bloodshot).
 
 ```bash
 bun install
@@ -27,6 +27,7 @@ MCP, for any client that runs stdio servers:
 | `highlight` | The camera follows a highlighter over a page of text |
 | `annotate` | A fast push into a picture, then a pen mark and label |
 | `drop` | A flat, grainy clock, mug or bulb falls and breaks; hand-cut words drop in |
+| `collage` | A photo is torn up, tinted and pasted back together beside a title on yellow strips |
 | `pixel-word` | A 3D toy of glossy cubes bursts and its rubble builds a word |
 
 Where each idea comes from is in `docs/RESEARCH.md`.

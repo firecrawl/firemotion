@@ -104,11 +104,25 @@ group("content", () => {
   }, 30_000);
 
   test("no preset loses its label, or its place, over someone's footage", async () => {
-    const looks = ["bar-chart", "highlight", "annotate", "big-number", "drop"] as const;
+    const looks = ["bar-chart", "highlight", "annotate", "big-number", "drop", "collage"] as const;
     const found = await Promise.all(
       looks.map((name) => check(name, { background: false, format: "vertical" }, folder)),
     );
     expect(found).toEqual(looks.map(() => []));
+  });
+
+  test("a collage works with any photo, wherever its subject is", async () => {
+    const image = join(HOME, "assets/sample.png");
+    const words = { image, title: "Everything", text: "we learned about\\nbuilding for agents\\nthis year" };
+    const looks = ["landscape", "vertical", "square"].flatMap((format) =>
+      [0, 100].map((at) => ({ ...words, format, x: at, y: at })),
+    );
+    expect(await Promise.all(looks.map((s) => check("collage", s, folder)))).toEqual(
+      looks.map(() => []),
+    );
+    expect(await message(still("collage", { ...words, image: "nope.png" }, "no.png", 1, folder))).toMatch(
+      /can't read the image/,
+    );
   });
 
   test("each thing that falls is a drawing of its own, under any length of text", async () => {
@@ -228,6 +242,7 @@ group("mistakes get an answer an agent can act on", () => {
       ["big-number", { value: "87%" }, /label still shows the sample/],
       ["big-number", { label: "Of teams" }, /value still shows the sample/],
       ["drop", { object: "mug" }, /text still shows the sample/],
+      ["collage", { title: "Who" }, /image, text still shows the sample/],
       ["annotate", { image: join(HOME, "assets/sample.png") }, /x, y, w, h still shows the sample/],
     ];
     for (const [preset, settings, why] of mixed) {

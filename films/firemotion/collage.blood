@@ -1,0 +1,282 @@
+/// A photo torn into pieces and pasted back together, with a title on yellow strips: the paper collage of explainer films.
+/// Any photo works: the pieces, tints and torn edges are made here, from the one picture.
+namespace bloodshot.firemotion
+
+pub struct CollageSet { look: Look, image: str, x: f32, y: f32, zoom: f32, title: str, text: str }
+
+pub fn collage_bind(mut p: bloodshot.FilmParams) -> CollageSet fails { bloodshot.Error } {
+    CollageSet {
+        look: bind_look(mut p, Defaults { seconds: 5.0, world: COLLAGE })?
+        image: words(mut p, "image", "", 1024, "Path to a PNG or JPEG: a portrait, an object or a place. Empty uses the sample")?
+        x: amount(mut p, "x", 50.0, 0.0, 100.0, "Where the eyes, or the most telling part, are: percent from the left of the picture")?
+        y: amount(mut p, "y", 39.0, 0.0, 100.0, "The same, percent from the top")?
+        zoom: amount(mut p, "zoom", 1.15, 1.0, 4.0, "How far to crop in on that spot. A face should nearly fill the collage")?
+        title: words(mut p, "title", "Lost", 24, "One or two big words, in a fat serif")?
+        text: words(mut p, "text", "inventors of\\nthe 1900s", 60, "The rest of the title, on strips of the accent colour. \\n starts a new strip; up to 3")?
+    }
+}
+
+/// One torn piece. Its corners go clockwise, in parts of the collage's width and height, `y` counted from the eyes.
+struct Scrap { pts: Vec<ui.canvas.Pt>, tone: u8, at: f32, dx: f32, dy: f32, deg: f32, depth: f32 }
+
+pub struct Collage {
+    priv k: Look, priv a: f32, priv pic: ui.Rect, priv area: ui.Rect, priv scraps: Vec<Scrap>
+    priv title: Block, priv bars: Vec<Block>, priv shapes: Vec<bloodshot.DisplayLine>, priv inks: Vec<bloodshot.DisplayLine>
+    priv words: ui.Rect
+}
+
+const GREY: u8 = 0u8
+const PALE: u8 = 1u8
+const BROWN: u8 = 2u8
+const DARK: u8 = 3u8
+const CHART: u8 = 4u8
+const PASTED: f32 = 1.2
+
+priv fn scraps(e: f32) -> Vec<Scrap> {
+    [
+        Scrap { pts: [spot(0.62, 0.05), spot(1.1, -0.06), spot(1.04, 0.52), spot(0.7, 0.66)], tone: CHART, at: 0.0, dx: 0.0, dy: 0.0, deg: 2.0, depth: 0.0 }
+        Scrap { pts: [spot(0.14, e + 0.06), spot(0.9, e + 0.04), spot(0.88, 0.98), spot(0.18, 0.96)], tone: CHART, at: 0.08, dx: 0.0, dy: 0.0, deg: -2.0, depth: 0.0 }
+        Scrap { pts: [spot(0.0, e + 0.1), spot(0.31, e + 0.09), spot(0.25, 0.88), spot(-0.07, 0.86)], tone: DARK, at: 0.2, dx: -0.02, dy: 0.015, deg: -1.5, depth: 0.3 }
+        Scrap { pts: [spot(0.66, e + 0.06), spot(0.98, e + 0.09), spot(0.9, 0.84), spot(0.7, 0.88)], tone: BROWN, at: 0.3, dx: 0.025, dy: 0.02, deg: 1.5, depth: 0.3 }
+        Scrap { pts: [spot(0.29, e + 0.07), spot(0.625, e + 0.08), spot(0.655, 0.82), spot(0.3, 0.84)], tone: GREY, at: 0.42, dx: 0.0, dy: 0.012, deg: 0.8, depth: 0.5 }
+        Scrap { pts: [spot(-0.05, 0.0), spot(0.49, -0.05), spot(0.545, e - 0.09), spot(-0.02, e - 0.04)], tone: PALE, at: 0.54, dx: -0.012, dy: -0.02, deg: -2.0, depth: 0.5 }
+        Scrap { pts: [spot(0.465, -0.03), spot(0.88, -0.02), spot(1.11, e - 0.12), spot(0.92, e + 0.02), spot(0.545, e - 0.05)], tone: BROWN, at: 0.64, dx: 0.02, dy: -0.01, deg: 1.6, depth: 0.6 }
+        Scrap { pts: [spot(0.12, 0.8), spot(0.78, 0.765), spot(1.11, 1.03), spot(-0.03, 1.05)], tone: PALE, at: 0.76, dx: 0.0, dy: 0.015, deg: -0.8, depth: 0.8 }
+        // The eyes go on last and don't quite line up: the one moment to remember.
+        Scrap { pts: [spot(-0.09, e - 0.095), spot(0.93, e - 0.115), spot(0.905, e + 0.085), spot(-0.06, e + 0.115)], tone: GREY, at: PASTED - 0.1, dx: -0.035, dy: 0.0, deg: -1.2, depth: 1.0 }
+    ]
+}
+
+priv fn headed(k: Look, title: str, text: str, room: ui.Rect, share: f32) -> (Block, Block) needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let head = fit("title", title, Fit { face: FAT, w: room.w, h: room.h * share, size: if k.square { 104.0 } else { 150.0 }, least: 40.0, lead: 0.94, lines: if k.w > k.h { 2 } else { 1 } })?
+    let rest = fit("text", text, Fit { face: ROUND, w: room.w - 30.0, h: room.h - head.h() - 12.0, size: if k.square { 42.0 } else { 58.0 }, least: 20.0, lead: 1.42, lines: 3 })?
+    (head, rest)
+}
+
+pub fn collage_film(s: CollageSet) -> bloodshot.Scene<Collage> needs { std.sys.Env, std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    load_fonts()?
+    let k = s.look
+    let path = if s.image == "" { "${home()}/assets/collage/portrait.jpg" } else { s.image.clone() }
+    let a = aspect(path)?
+    let area = if k.tall { ui.Rect.new(94.0, 438.0, 346.0, 432.0) } else if k.square { ui.Rect.new(148.0, 222.0, 240.0, 298.0) } else { ui.Rect.new(84.0, 58.0, 330.0, 424.0) }
+    // The picture covers every piece, with the spot asked for as near its place as the picture's edges allow.
+    let wide = ui.Rect.new(-0.14, -0.1, 1.3, 1.2)
+    let pw = std.f32.max(wide.w * area.w, wide.h * area.h * a) * s.zoom
+    let ph = pw / a
+    let left = std.f32.min(wide.x * area.w, std.f32.max((wide.x + wide.w) * area.w - pw, 0.47 * area.w - s.x / 100.0 * pw))
+    let up = std.f32.min(wide.y * area.h, std.f32.max((wide.y + wide.h) * area.h - ph, 0.42 * area.h - s.y / 100.0 * ph))
+    let eyes = std.f32.max(0.27, std.f32.min(0.58, (up + s.y / 100.0 * ph) / area.h))
+    let room = if k.tall { ui.Rect.new(36.0, 112.0, 468.0, 290.0) } else if k.square { ui.Rect.new(36.0, 16.0, 468.0, 184.0) } else { ui.Rect.new(508.0, 60.0, 412.0, 420.0) }
+    if s.title.trim() == "" { fail bad("title is empty; give it one or two big words") }
+    // A long run of strips takes room from the title.
+    let (title, all) = try { headed(k, s.title, s.text, room, 0.55)? } catch { _ => headed(k, s.title, s.text, room, 0.36)? }
+    let shapes = outlines("title", title)?
+    let inks = outlines("text", all)?
+    let bars: Vec<Block> = []
+    for l in all.lines { bars.push(Block { lines: [l.clone()], w: l.w, ..all.clone() }) }
+    let at = "${home()}/assets/collage"
+    film(k, "Collage", Collage { k, a, area, pic: ui.Rect.new(left, up, pw, ph), scraps: scraps(eyes), title, bars, shapes, inks, words: room }, bloodshot.Geometry3D {}, [
+        bloodshot.ImageSpec { slot: 1u32, path: "$at/paper.jpg" }, bloodshot.ImageSpec { slot: 2u32, path: "$at/map.jpg" }, bloodshot.ImageSpec { slot: 3u32, path }
+    ], false)?
+}
+
+/// The photo in one ink, `stops` lighter or darker, printed in `ink`.
+priv fn printed(mut stage: bloodshot.Stage, tone: u8) {
+    let stops: f32 = if tone == GREY { 0.35 } else if tone == PALE { 0.5 } else if tone == BROWN { -0.15 } else { -1.0 }
+    let contrast: f32 = if tone == GREY { 1.22 } else if tone == PALE { 0.9 } else { 1.02 }
+    let ink = if tone == GREY { bloodshot.color.Rgb.new(1.0, 1.0, 0.98) } else if tone == PALE { bloodshot.color.Rgb.new(1.0, 0.83, 0.56) }
+        else if tone == BROWN { bloodshot.color.Rgb.new(0.92, 0.44, 0.15) } else { bloodshot.color.Rgb.new(1.0, 0.7, 0.46) }
+    stage.layer_effect(bloodshot.gpu.LayerEffect.grade(bloodshot.gpu.LayerGrade { saturation: 0.0, contrast, stops }))
+    stage.layer_effect(bloodshot.gpu.LayerEffect.grade(bloodshot.gpu.LayerGrade { wheels: bloodshot.color.LiftGammaGain { gain: ink } }))
+}
+
+/// Close on the pieces as they land, back when the eyes are on.
+priv fn Collage.view(r: Collage, g0: f32) -> Shot {
+    let k = r.k
+    let pace = k.pace(PASTED + 1.3)
+    let g = g0 * pace
+    let whole = Shot { x: k.w / 2.0, y: k.h / 2.0, zoom: 1.0 + k.push * ui.clamp01((g0 - 1.8 / pace) / k.dur) }
+    if k.push == 0.0 { return whole }
+    let near = if k.tall { 1.35 } else if k.square { 1.55 } else { 1.18 }
+    let come = ui.clamp01(g / PASTED)
+    let close = Shot { x: r.area.x + r.area.w * 0.48, y: r.area.y + r.area.h * 0.47, zoom: near * (1.0 + 0.1 * come), lean: mix(-3.5, -1.0, come) }
+    close.knocked(g, PASTED, 0.8).to(whole, (g - PASTED - 0.16) / 0.55)
+}
+/// Blurs the open layer once, by how far the camera carries the point `x`, `y` while the shutter is open. Left to the
+/// engine, every torn edge would be made again up to 16 times a frame.
+priv fn Collage.smear(r: Collage, mut stage: bloodshot.Stage, g0: f32, x: f32, y: f32) {
+    let gap = 0.5 / r.k.fps.to_f32()
+    let a = r.k.held(r.view(g0 - gap / 2.0), x, y)
+    let b = r.k.held(r.view(g0 + gap / 2.0), x, y)
+    if (b.x - a.x).abs() + (b.y - a.y).abs() < 0.6 { return }
+    stage.layer_effect(bloodshot.gpu.LayerEffect.directional_blur(bloodshot.gpu.DirectionalBlur.from_velocity((b.x - a.x) * 2.0 / gap, (b.y - a.y) * 2.0 / gap, gap)))
+}
+
+/// One piece of paper, `up` off the page: 1 as it comes down, 0 once it is stuck.
+priv fn Collage.scrap(r: Collage, mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, t: f32, g0: f32, s: Shot, i: u64, up: f32, still: f32) {
+    let k = r.k
+    let c = r.scraps[i]
+    let n = c.pts.len()
+    let mid = spot(0.0, 0.0)
+    for p in c.pts { mid = spot(mid.x + p.x / n.to_f32(), mid.y + p.y / n.to_f32()) }
+    // Pieces nearer the viewer move a little more as the camera closes in.
+    let z = s.zoom * (1.0 + 0.05 * c.depth * still) * (1.0 + 0.3 * up)
+    let w = r.area.w * z
+    let h = r.area.h * z
+    let seed = i.to_u32() * 17u32 + boil(t) * 101u32
+    let away = spot((mid.x - 0.5) * 260.0 * up, (mid.y - 0.5) * 200.0 * up - 30.0 * up)
+    let p = k.held(s, r.area.x + (mid.x + c.dx) * r.area.w + away.x, r.area.y + (mid.y + c.dy) * r.area.h + away.y)
+    let mx = k.w / 2.0
+    let my = k.h / 2.0
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform {
+        opacity: k.presence(t), anchor_x: mx, anchor_y: my, tx: p.x - mx + 0.5 * jitter(seed, 1), ty: p.y - my + 0.5 * jitter(seed, 2)
+        rotate_deg: s.lean + c.deg + 0.3 * jitter(seed, 3) + 16.0 * up * jitter(i.to_u32() + 5u32, 1)
+    })
+    if c.tone == CHART {
+        let side = std.f32.max(w, h) * 1.15
+        stage.image(2u32, ui.Rect.new(mx - side * 0.5, my - side * 0.5, side, side), 1.0)
+    } else {
+        stage.image(3u32, ui.Rect.new(mx - mid.x * w + r.pic.x * z, my - mid.y * h + r.pic.y * z, r.pic.w * z, r.pic.h * z), 1.0)
+        printed(mut stage, c.tone)
+    }
+    // Each edge cuts away everything beyond it: a huge box with one side along the edge.
+    let far: f32 = 6000.0
+    for j in 0..n {
+        let a = spot(mx + (c.pts[j].x - mid.x) * w, my + (c.pts[j].y - mid.y) * h)
+        let q = c.pts[(j + 1) % n]
+        let b = spot(mx + (q.x - mid.x) * w, my + (q.y - mid.y) * h)
+        let long = std.f32.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y))
+        let nx = (a.y - b.y) / long
+        let ny = (b.x - a.x) / long
+        stage.layer_effect(bloodshot.gpu.LayerEffect.mask(bloodshot.gpu.Mask {
+            shape: bloodshot.gpu.MaskShape.RoundedBox, half_width_px: far, half_height_px: far, angle_deg: std.f32.atan2(b.y - a.y, b.x - a.x) * 57.29578
+            center_x_px: a.x + b.x + nx * far, center_y_px: a.y + b.y + ny * far
+        }))
+    }
+    // The tear, its white fibre edge, and the shadow it throws.
+    stage.layer_effect(bloodshot.gpu.LayerEffect.turbulent_displace(bloodshot.gpu.NoiseField { scale_x_px: 26.0 * z, scale_y_px: 26.0 * z, seed: i.to_u32() + 3u32, octaves: 4u32 }, 7.0 * z, 7.0 * z, bloodshot.gpu.BlurEdge.Transparent))
+    if c.tone != CHART { stage.layer_effect(bloodshot.gpu.LayerEffect.drop_shadow(bloodshot.gpu.DropShadow { radius_px: 0.0, spread_px: 1.6 * z, dx_px: 0.0, dy_px: 0.6, tint: rgb(0xF6F1E4u32) })) }
+    stage.layer_effect(bloodshot.gpu.LayerEffect.drop_shadow(bloodshot.gpu.DropShadow { radius_px: (7.0 + 34.0 * up) * z, dx_px: (3.0 + 26.0 * up) * z, dy_px: (5.0 + 44.0 * up) * z, tint: ui.Color { a: 0.42 - 0.2 * up, ..rgb(0x120E08u32) } }))
+    r.smear(mut stage, g0, r.area.x + mid.x * r.area.w, r.area.y + mid.y * r.area.h)
+}
+
+/// A loop of charcoal dashes, from `from` to `to` of the way round.
+priv fn Collage.orbit(r: Collage, mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, t: f32, g0: f32, s: Shot, cx: f32, cy: f32, rx: f32, ry: f32, lean: f32, from: f32, to: f32, drawn: f32, seed: u32) {
+    if drawn <= from { return }
+    let k = r.k
+    k.scene(mut stage, v, t, s)
+    let mid = spot(r.area.x + cx * r.area.w, r.area.y + cy * r.area.h)
+    let live = seed + boil(t) * 13u32
+    let end = std.f32.min(to, drawn)
+    for i in 0..64u64 {
+        let u0 = i.to_f32() / 64.0
+        if u0 < from || u0 >= end { continue }
+        let u1 = u0 + (0.62 + 0.2 * jitter(seed, i)) / 64.0
+        let pts: Vec<ui.canvas.Pt> = []
+        for j in 0..3u64 {
+            let q = 6.2831853 * mix(u0, u1, j.to_f32() / 2.0)
+            let wob = 1.0 + 0.03 * jitter(seed + 3u32, i / 5)
+            let at = turned(spot(mid.x + rx * r.area.w * wob * std.f32.cos(q), mid.y + ry * r.area.h * wob * std.f32.sin(q)), lean, mid)
+            pts.push(k.seen(s, at.x + 0.5 * jitter(live, i * 3 + j), at.y + 0.5 * jitter(live + 1u32, i * 3 + j)))
+        }
+        pen(mut stage, pts, 1.0, (2.1 + 0.8 * jitter(seed + 5u32, i)) * s.zoom, rgb(0x1C1A17u32), live + i.to_u32())
+    }
+    stage.layer_effect(bloodshot.gpu.LayerEffect.turbulent_displace(bloodshot.gpu.NoiseField { scale_x_px: 5.0, scale_y_px: 5.0, seed: live, octaves: 2u32 }, 3.0, 3.0, bloodshot.gpu.BlurEdge.Transparent))
+    r.smear(mut stage, g0, mid.x, mid.y)
+}
+
+impl bloodshot.Painter for Collage {
+    fn draw(r: Collage, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        let k = r.k
+        // Paper moves 12 times a second. The camera glides.
+        let g0 = bloodshot.secs(sample.t_ns)
+        let pace = k.pace(PASTED + 1.3)
+        let t0 = k.clock(sample)
+        let t = t0 * pace
+        let shot = r.view(g0)
+        let still = if k.push > 0.0 { ui.clamp01((g0 - 1.8 / pace) / k.dur) } else { 0.0 }
+        v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            if k.backdrop {
+                stage.fill_polygon([spot(0.0 - k.w, 0.0 - k.h), spot(k.w * 2.0, 0.0 - k.h), spot(k.w * 2.0, k.h * 2.0), spot(0.0 - k.w, k.h * 2.0)], k.bg, 1.0)
+                k.scene(mut stage, v, t0, shot)
+                let side = std.f32.max(k.w, k.h) * 1.5
+                stage.image(1u32, k.box(shot, ui.Rect.new(k.w / 2.0 - side / 2.0, k.h / 2.0 - side / 2.0, side, side)), 1.0)
+                r.smear(mut stage, g0, k.w / 2.0, k.h / 2.0)
+                stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { print_tooth: 0.45, vignette: 0.14, grain: 0.02, grain_seed: 7u32 })
+            }
+            // The loop passes behind the head, then in front.
+            let round = (t - PASTED - 0.2) / 0.6
+            r.orbit(mut stage, v, t0, g0, shot, 0.5, 0.4, 0.66, 0.15, -8.0, 0.0, 0.5, round, 21u32)
+            for i in 0..r.scraps.len() {
+                let s = t - r.scraps[i].at
+                if s < 0.0 { continue }
+                let up = 1.0 - ui.clamp01(s / 0.2)
+                r.scrap(mut stage, v, t0, g0, shot, i, up * up, still)
+            }
+            r.orbit(mut stage, v, t0, g0, shot, 0.5, 0.4, 0.66, 0.15, -8.0, 0.5, 1.0, round, 21u32)
+            r.orbit(mut stage, v, t0, g0, shot, 0.46, 0.72, 0.62, 0.1, 7.0, 0.0, 0.5, round - 0.35, 44u32)
+            r.titles(mut stage, v, t, t0, g0, shot)
+        }
+    }
+}
+
+priv fn Collage.titles(r: Collage, mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, t: f32, t0: f32, g0: f32, shot: Shot) {
+    let k = r.k
+    let start = PASTED + 0.3
+    if t < start { return }
+    let line = r.title.size * r.title.lead
+    let bar = if r.bars.is_empty() { 0.0 } else { r.bars[0].size * r.bars[0].lead }
+    let tall = r.title.h() + 12.0 + bar * r.bars.len().to_f32()
+    let y = r.words.y + (r.words.h - tall) / 2.0
+    let wide = r.title.w
+    for b in r.bars { wide = std.f32.max(wide, b.w + b.size * 0.5) }
+    let x = r.words.x + (if k.w > k.h { 0.0 } else { (r.words.w - wide) / 2.0 })
+    let n: u64 = 0
+    for i in 0..r.title.lines.len() {
+        k.scene(mut stage, v, t0, shot)
+        let l = r.title.lines[i]
+        for w in l.words {
+            let word = r.shapes[n]
+            let seed = n.to_u32() * 7u32 + 60u32
+            let s = t - start - 0.09 * n.to_f32()
+            n += 1
+            if s < 0.0 { continue }
+            let up = 1.0 - ui.clamp01(s / 0.17)
+            let c = k.seen(shot, x + w.x, y + i.to_f32() * line + line / 2.0 + word.cap_pt / 2.0)
+            word.draw_with(mut stage, bloodshot.DisplaySpot { x: c.x, y: c.y, align: 0.0, scale: shot.zoom, ink: k.ink }) { g, of =>
+                bloodshot.GlyphPose { zoom: 1.0 + 0.25 * up, rot_rad: 0.16 * up * jitter(seed, g), dy: 0.0 - 26.0 * up }
+            }
+        }
+        r.smear(mut stage, g0, x + r.title.w / 2.0, y + r.title.h() / 2.0)
+    }
+    n = 0
+    for i in 0..r.bars.len() {
+        let b = r.bars[i]
+        let s = t - start - 0.22 - 0.17 * i.to_f32()
+        if s >= 0.0 {
+            let pad = b.size * 0.25
+            // Strips step in and out, like ones stuck on by hand.
+            let bx = x + (if i % 2 == 1 { wide - b.w - 2.0 * pad } else { 0.0 })
+            let by = y + r.title.h() + 12.0 + i.to_f32() * bar
+            let high = b.size * 1.26
+            let go = ui.clamp01((s + 0.08) / 0.25)
+            k.scene(mut stage, v, t0, shot)
+            swipe(mut stage, k.box(shot, ui.Rect.new(bx, by, b.w + 2.0 * pad, high)), go, 1.0, k.raw, i.to_u32() * 9u32 + 2u32)
+            stage.layer_effect(bloodshot.gpu.LayerEffect.turbulent_displace(bloodshot.gpu.NoiseField { scale_x_px: 16.0, scale_y_px: 16.0, seed: i.to_u32() + 50u32, octaves: 3u32 }, 5.0, 5.0, bloodshot.gpu.BlurEdge.Transparent))
+            stage.layer_effect(bloodshot.gpu.LayerEffect.drop_shadow(bloodshot.gpu.DropShadow { radius_px: 4.0, dx_px: 1.5, dy_px: 3.0, tint: ui.Color { a: 0.28, ..rgb(0x120E08u32) } }))
+            k.scene(mut stage, v, t0, shot)
+            let first: u64 = 0
+            for w in b.lines[0].words {
+                let word = r.inks[n]
+                n += 1
+                let c = k.seen(shot, bx + pad + w.x, by + high / 2.0 + r.inks[0].cap_pt / 2.0)
+                let before = w.x / b.w
+                let part = w.w / b.w
+                word.draw_with(mut stage, bloodshot.DisplaySpot { x: c.x, y: c.y, align: 0.0, scale: shot.zoom, ink: on_color(k.raw) }) { g, of =>
+                    // A letter is there once the strip has reached it.
+                    bloodshot.GlyphPose { alpha: if go >= 1.0 || go > before + part * (g + 1).to_f32() / of.to_f32() { 1.0 } else { 0.0 } }
+                }
+            }
+        } else { n += b.lines[0].words.len() }
+    }
+}

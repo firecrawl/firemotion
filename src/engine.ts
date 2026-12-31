@@ -97,6 +97,7 @@ const SAMPLE: Partial<Record<Preset, { all: string[]; optional: string[] }>> = {
   "big-number": { all: ["value", "label"], optional: [] },
   "bar-chart": { all: ["bars", "title"], optional: ["note"] },
   drop: { all: ["text", "object"], optional: [] },
+  collage: { all: ["image", "title", "text"], optional: [] },
   annotate: { all: ["image", "x", "y", "w", "h"], optional: ["label"] },
 };
 
