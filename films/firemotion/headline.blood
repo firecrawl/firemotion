@@ -5,7 +5,7 @@ pub struct HeadlineSet { look: Look, text: str, kicker: str, sub: str, align: st
 
 pub fn headline_bind(mut p: bloodshot.FilmParams) -> HeadlineSet fails { bloodshot.Error } {
     HeadlineSet {
-        look: bind_look(mut p, Defaults { seconds: 4.0 })?
+        look: bind_look(mut p, Defaults { seconds: 4.0, world: EMBER })?
         text: words(mut p, "text", "Change one setting. See it move *in seconds*.", 240, "The headline. *Asterisks* set a phrase apart; \\n starts a new line")?
         kicker: words(mut p, "kicker", "", 60, "Small line above")?
         sub: words(mut p, "sub", "", 200, "Smaller line below")?

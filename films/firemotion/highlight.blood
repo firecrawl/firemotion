@@ -1,14 +1,13 @@
 /// A page with a passage on it. A highlighter runs over the words that matter while the camera moves in.
 namespace bloodshot.firemotion
 
-pub struct HighlightSet { look: Look, text: str, source: str, marker: ui.Color, dim: bool, tilt: f32, zoom: f32 }
+pub struct HighlightSet { look: Look, text: str, source: str, dim: bool, tilt: f32, zoom: f32 }
 
 pub fn highlight_bind(mut p: bloodshot.FilmParams) -> HighlightSet fails { bloodshot.Error } {
     HighlightSet {
-        look: bind_look(mut p, Defaults { seconds: 6.0, style: "paper", font: "serif" })?
+        look: bind_look(mut p, Defaults { seconds: 6.0, world: PAPER })?
         text: words(mut p, "text", "Markup guides the viewer's eye. *A highlighter is a small tip, so use it on small text* and move it at reading speed.", 700, "The passage. Put *asterisks* around the words to highlight")?
         source: words(mut p, "source", "", 120, "Where it is from, printed at the top of the page")?
-        marker: tint(mut p, "marker", rgb(0xFFDD3Cu32), "Highlighter colour")?
         dim: flag(mut p, "dim", true, "Fade the other words once highlighting starts")?
         tilt: amount(mut p, "tilt", -1.2, -6.0, 6.0, "How far the page is turned, in degrees")?
         zoom: amount(mut p, "zoom", 1.07, 1.0, 1.4, "How much closer the camera gets")?
@@ -28,7 +27,7 @@ pub fn highlight_film(s: HighlightSet) -> bloodshot.Scene<Highlight> needs { std
     for l in text.lines { for w in l.words { if w.marked { marked += 1 } } }
     if marked * 10 > text.count() * 7 && text.count() > 6 { fail bad("text: most of the passage is highlighted, so nothing stands out; mark fewer words") }
     let source = fit("source", s.source, Fit { face: BOLD, w: inside, h: 24.0, size: 16.0, least: 12.0, lines: 1 })?
-    film(k, "Highlight", Highlight { k, text, source, marker: s.marker, dim: s.dim, tilt: s.tilt, zoom: s.zoom }, bloodshot.Geometry3D {}, [])?
+    film(k, "Highlight", Highlight { k, text, source, marker: k.raw, dim: s.dim, tilt: s.tilt, zoom: s.zoom }, bloodshot.Geometry3D {}, [])?
 }
 
 impl bloodshot.Painter for Highlight {

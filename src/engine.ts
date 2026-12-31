@@ -76,13 +76,9 @@ export function pickPreset(name: string): Preset {
   throw new UserError(`No preset called "${name}". There are: ${Object.keys(PRESETS).join(", ")}`);
 }
 
-/** Every setting of a preset. Colour defaults follow the style, so pass one to see its colours. */
-export async function describe(preset: Preset, style?: string) {
-  const { out, err, code } = await run(preset, [
-    "--params",
-    "--json",
-    ...(style === undefined ? [] : ["--set", `style=${style}`]),
-  ]);
+/** Every setting of a preset. */
+export async function describe(preset: Preset) {
+  const { out, err, code } = await run(preset, ["--params", "--json"]);
   if (code !== 0) throw new UserError(reason(err, out));
   const { params } = Params.parse(JSON.parse(out));
   return params.map((p) => ({

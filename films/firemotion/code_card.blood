@@ -5,7 +5,7 @@ pub struct CodeCardSet { look: Look, code: str, title: str, typing: str }
 
 pub fn code_card_bind(mut p: bloodshot.FilmParams) -> CodeCardSet fails { bloodshot.Error } {
     CodeCardSet {
-        look: bind_look(mut p, Defaults { seconds: 6.0 })?
+        look: bind_look(mut p, Defaults { seconds: 6.0, world: PHOSPHOR })?
         code: words(mut p, "code", "$ firemotion render bar-chart\n# 180 frames\n✓ out/bar-chart.mp4", 1600, "Up to 16 lines; long ones wrap in vertical. Lines starting with $ or > are typed, # lines are quiet, ✓ lines use the accent colour")?
         title: words(mut p, "title", "Terminal", 60, "Name on the window")?
         typing: pick(mut p, "typing", "commands", ["commands", "all", "none"], "Which lines are typed")?
@@ -46,7 +46,7 @@ pub fn code_card_film(s: CodeCardSet) -> bloodshot.Scene<CodeCard> needs { std.s
     let size = std.f32.min(std.f32.min(44.0, inside / (widest.to_f32() * one)), (safe.h - 100.0) / (lines.len().to_f32() * 1.55))
     if size < 12.0 { fail bad("code: the longest line has ${widest - 1} characters, too many to read; break it up (about ${(inside / (12.0 * one)).to_u64()} fit)") }
     let title = fit("title", s.title, Fit { face: BOOK, w: safe.w - 140.0, h: 24.0, size: 15.0, least: 11.0, lines: 1 })?
-    let w = std.f32.max(widest.to_f32() * one * size + 52.0, safe.w * (if k.tall || k.square { 1.0 } else { 0.86 }))
+    let w = std.f32.max(widest.to_f32() * one * size + 52.0, safe.w)
     film(k, "Code card", CodeCard { k, lines, title, size, cell: one * size, w, end: at }, bloodshot.Geometry3D {}, [])?
 }
 
@@ -108,7 +108,6 @@ impl bloodshot.Painter for CodeCard {
             let edge = bloodshot.mix_color(k.card, k.accent, 0.35 + 0.5 * flare(t, r.end - 0.1))
             let _ = bloodshot.draw_panel(mut v, "window", ui.Rect.new(x, y, r.w, h), bloodshot.PanelSpec { radius: if k.paper { 0.0 } else { 14.0 }, fill: k.card, border: edge, border_w: 1.0, shadow_alpha: 0.6 })
             let _ = bloodshot.draw_panel(mut v, "rule", ui.Rect.new(x + 1.0, y + 40.0, r.w - 2.0, 1.0), bloodshot.PanelSpec { fill: edge })
-            for i in 0..3 { let _ = bloodshot.draw_panel(mut v, "dot$i", ui.Rect.new(x + 18.0 + 18.0 * i.to_f32(), y + 15.0, 11.0, 11.0), bloodshot.PanelSpec { radius: 5.5, fill: fade(ink, 0.22) }) }
             r.title.draw(mut v, mut stage, "title", Setting { x: (k.w - r.title.w) / 2.0, y: y + 11.0, ink: quiet, mark: ink, t: 9.0 })
             let caret_x = x + 26.0
             let caret_y = y + 58.0

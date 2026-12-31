@@ -1,4 +1,4 @@
-# What the first 10 presets are based on
+# What the first presets are based on
 
 Researched on 31 December 2026, before any preset was written. View counts are from that search.
 Two videos were read as full transcripts. The others were found by search and judged by title, description and
@@ -8,7 +8,7 @@ views only; none were watched.
 
 | Video | Views | Used for |
 |---|---|---|
-| Chris Moran, "How VOX breaks the Digital Feel" (transcript read) | 210k | The `paper` look: no pure white, warm background, texture, vignette, 12 drawings a second |
+| Chris Moran, "How VOX breaks the Digital Feel" (transcript read) | 210k | The `highlight` paper look: no pure white, warm background, texture, vignette, 12 drawings a second |
 | Chris Moran, "How VOX Directs Your Attention" (transcript read) | 79k | `highlight`, `annotate`: hand-drawn marks, highlighter only on small text, near-steady swipe, redraw 4 times a second |
 | Johnny Harris, "How I Make My Maps" | 1.57M | Shows demand for maps (batch 2) |
 | Lilly's Tech Tips, Vox style in Canva | 1.3M | Demand |
@@ -33,14 +33,13 @@ Ideas, rules and timings only. No code was copied: they are written for HTML, Re
 | Barty-Bart/motion-graphics, Mort1d/motion-graphics-skills, Ai-Leslie/Leslie-vox-style.skill, Chrixtia/open-mograph, krisyangdev/motionboard, audrey-560/hyperframes-tactile-collage | MIT | Looked at, nothing specific taken |
 | sfsajid91/vox-motion-graphics | None | Looked at only. No licence means no reuse |
 
-## The 10
+## The presets
 
 | Preset | Starts from | Research applied |
 |---|---|---|
 | `bar-chart` | Beacon `bars2d` and `planets` | Bars start at zero, one accent bar, exact values at the end |
 | `pixel-word` | Beacon `pixels` | Any word, not only FAST |
 | `dot-wave` | Beacon `dots` | Loops without a jump |
-| `screen-3d` | Beacon `spin_monitor` | Slow camera move |
 | `logo-3d` | The flame test | Slow camera move |
 | `headline` | New | Words arrive one by one, one emphasised phrase |
 | `big-number` | New; rolling digits is also an idea in Alloy | Count length set by number of digits, long hold |

@@ -5,7 +5,7 @@ pub struct BarChartSet { look: Look, title: str, note: str, bars: str, highlight
 
 pub fn bar_chart_bind(mut p: bloodshot.FilmParams) -> BarChartSet fails { bloodshot.Error } {
     BarChartSet {
-        look: bind_look(mut p, Defaults { seconds: 6.0 })?
+        look: bind_look(mut p, Defaults { seconds: 6.0, world: STUDIO })?
         title: words(mut p, "title", "How big are the planets?", 160, "What the chart says")?
         note: words(mut p, "note", "Diameter, thousand km", 160, "Small line under the title: the unit, the source, or Illustrative data")?
         bars: words(mut p, "bars", "Mercury: 4.9; Mars: 6.8; Venus: 12.1; Earth: 12.8; Neptune: 49.5; Uranus: 51.1; Saturn: 120.5; Jupiter: 143.0", 1500, "Label: value, split by ; or new lines. Up to 12 (8 vertical). Values are shown exactly as written")?

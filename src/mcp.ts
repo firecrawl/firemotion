@@ -49,10 +49,9 @@ export async function serve(): Promise<void> {
       description: "Every setting of a preset with its default, limits and meaning",
       inputSchema: {
         preset,
-        style: z.enum(["paper", "dark", "light"]).optional().describe("Show this style's colours"),
       },
     },
-    async (a) => json(await describe(pickPreset(a.preset), a.style)),
+    async (a) => json(await describe(pickPreset(a.preset))),
   );
   server.registerTool(
     "render_still",

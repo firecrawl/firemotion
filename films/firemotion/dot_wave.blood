@@ -1,10 +1,10 @@
 /// A field of dots with a wave crossing it. The last frame leads back into the first. From Beacon's `dots`.
 namespace bloodshot.firemotion
 
-pub struct DotWaveSet { look: Look, text: str, spacing: f32, speed: f32, rest: ui.Color }
+pub struct DotWaveSet { look: Look, text: str, spacing: f32, speed: f32 }
 
 pub fn dot_wave_bind(mut p: bloodshot.FilmParams) -> DotWaveSet fails { bloodshot.Error } {
-    let bound = bind_look(mut p, Defaults { seconds: 6.0 })?
+    let bound = bind_look(mut p, Defaults { seconds: 6.0, world: BOLD_FLAT })?
     // A push would break the loop.
     let look = Look { push: 0.0, ..bound }
     DotWaveSet {
@@ -12,7 +12,6 @@ pub fn dot_wave_bind(mut p: bloodshot.FilmParams) -> DotWaveSet fails { bloodsho
         text: words(mut p, "text", "", 120, "Optional headline over the dots")?
         spacing: amount(mut p, "spacing", 24.0, 14.0, 60.0, "Distance between dots")?
         speed: amount(mut p, "speed", 1.0, 0.2, 3.0, "How fast the wave moves")?
-        rest: tint(mut p, "rest", bloodshot.mix_color(look.bg, look.ink, if luma(look.bg) > 0.18 { 0.3 } else { 0.1 }), "Colour of a dot at rest; the wave turns it to the accent")?
     }
 }
 
@@ -23,7 +22,7 @@ pub fn dot_wave_film(s: DotWaveSet) -> bloodshot.Scene<DotWave> needs { std.sys.
     let k = s.look
     let safe = k.safe()
     let text = fit("text", s.text, Fit { face: k.head, w: safe.w * 0.86, h: safe.h * 0.5, size: if k.tall || k.square { 64.0 } else { 80.0 }, least: 26.0, lead: 1.12, lines: 4 })?
-    film(k, "Dot wave", DotWave { k, text, gap: s.spacing, speed: s.speed, rest: s.rest }, bloodshot.Geometry3D {}, [])?
+    film(k, "Dot wave", DotWave { k, text, gap: s.spacing, speed: s.speed, rest: bloodshot.mix_color(k.raw, rgb(0x000000u32), 0.3) }, bloodshot.Geometry3D {}, [])?
 }
 
 /// Whole turns in the film nearest to `rate` turns a second, so the loop closes.
@@ -61,12 +60,12 @@ impl bloodshot.Painter for DotWave {
                 if q < 0.3 { continue }
                 // Crests burn hotter than the accent itself.
                 let top = ui.clamp01((u - 0.72) / 0.28)
-                let ink = bloodshot.mix_color(bloodshot.mix_color(r.rest, k.accent, u), if luma(k.bg) > 0.18 { bloodshot.mix_color(k.accent, k.ink, 0.6) } else { rgb(0xFFD49Au32) }, top * 0.75)
+                let ink = bloodshot.mix_color(bloodshot.mix_color(r.rest, k.ink, u * u), rgb(0xFFFFFFu32), top)
                 stage.light(ui.engine.quad(ui.Rect.new(x - q, y - q, 2.0 * q, 2.0 * q), ui.Rect.zero(), ui.engine.QUAD_RECT, 0u32, q, 0.0, ink, ink, 0.0, 0.0, 0.0, 1.0))
             } }
             if words {
                 k.pose(mut stage, v, t, bloodshot.gpu.LayerTransform {})
-                r.text.draw(mut v, mut stage, "text", Setting { x: (k.w - r.text.w) / 2.0, y: mid_y - r.text.h() / 2.0, align: 0.5, ink: k.ink, mark: readable(k.accent, k.bg), t: 9.0 })
+                r.text.draw(mut v, mut stage, "text", Setting { x: (k.w - r.text.w) / 2.0, y: mid_y - r.text.h() / 2.0, align: 0.5, ink: k.ink, mark: k.ink, t: 9.0 })
             }
         }
     }

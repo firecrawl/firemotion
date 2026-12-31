@@ -5,7 +5,7 @@ pub struct BigNumberSet { look: Look, value: str, label: str, note: str }
 
 pub fn big_number_bind(mut p: bloodshot.FilmParams) -> BigNumberSet fails { bloodshot.Error } {
     BigNumberSet {
-        look: bind_look(mut p, Defaults { seconds: 4.0 })?
+        look: bind_look(mut p, Defaults { seconds: 4.0, world: GLASS })?
         value: words(mut p, "value", "142,984 km", 32, "Shown exactly as written: 87%, $1.2M, 3.4x, 12,500")?
         label: words(mut p, "label", "The width of *Jupiter*", 160, "What the number is. *Asterisks* use the accent colour")?
         note: words(mut p, "note", "", 160, "Small line for the source, or Illustrative data")?
@@ -80,13 +80,19 @@ impl bloodshot.Painter for BigNumber {
         let swell = 1.0 + 0.06 * std.f32.sin(since * 3.1415927)
         v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
             k.ground(mut stage, mut v, t0, 0.5, (top + cap / 2.0) / k.h, flare(t, r.end))
+            // The number hangs in the room and comes round to face the viewer.
+            let hang = ui.Rect.new((k.w - r.w) / 2.0, top, r.w, cap)
+            let yaw = if k.push == 0.0 { 0.0 } else { mix(if k.tall { 15.0 } else { 21.0 }, -6.0, ease_move(t0 / k.dur)) }
             k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform {})
+            k.tilt(mut stage, hang, yaw, 0.0)
             k.strike(mut stage, t - r.end, k.w / 2.0, top + cap / 2.0, r.w * 0.5, cap * 0.7, 5u32)
             k.pose(mut stage, v, t, bloodshot.gpu.LayerTransform { sx: swell, sy: swell, anchor_x: k.w / 2.0, anchor_y: top + cap / 2.0 })
+            k.tilt(mut stage, hang, yaw, 0.0)
             r.reel.draw(mut stage, v, r.digits, bloodshot.OdometerOptions {
                 at: bloodshot.DisplaySpot { x: k.w / 2.0, y: top + cap, align: 0.5, ink: k.ink, alpha: seen }, t_s: t, rim_ink: k.bg
             })
             k.pose(mut stage, v, t, bloodshot.gpu.LayerTransform {})
+            k.tilt(mut stage, hang, yaw, 0.0)
             let after = r.end - 0.3
             r.unit.draw(mut v, mut stage, "unit", Setting { x: (k.w - r.unit.w) / 2.0, y: top + cap + 14.0, align: 0.5, ink: k.accent, mark: k.accent, t, at: after, stepped: k.stepped })
             r.label.draw(mut v, mut stage, "label", Setting { x: (k.w - r.label.w) / 2.0, y: top + cap + r.unit.h() + 34.0, align: 0.5, ink: k.ink, mark: k.accent, t, at: after, each: 0.05, stepped: k.stepped })

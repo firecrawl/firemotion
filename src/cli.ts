@@ -17,7 +17,7 @@ import { PRESETS } from "./presets";
 const HELP = `firemotion: motion graphics for agents. Answers are JSON.
 
   firemotion list                              the presets and what each is for
-  firemotion describe <preset> [--style dark]  every setting, its default and limits
+  firemotion describe <preset>                 every setting, its default and limits
   firemotion still <preset> --at 2 -o a.png    one frame
   firemotion sheet <preset> -o a.png           12 moments in one picture
   firemotion render <preset> -o a.mp4          the video
@@ -62,7 +62,6 @@ async function main(): Promise<unknown> {
       out: { type: "string", short: "o" },
       at: { type: "string", default: "2" },
       frames: { type: "string", default: "12" },
-      style: { type: "string" },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -82,7 +81,7 @@ async function main(): Promise<unknown> {
   };
   switch (command) {
     case "describe":
-      return describe(pickPreset(name), values.style);
+      return describe(pickPreset(name));
     case "check":
       return { warnings: await check(pickPreset(name), settings) };
     case "still":

@@ -1,24 +1,23 @@
-/// A logo cut from its SVG into a thick solid, turning in a studio. From the Bloodshot flame test.
+/// A logo cut from its SVG into a thick solid, spinning over a mirror floor in amber light. From the Bloodshot flame test.
 namespace bloodshot.firemotion
 
-pub struct Logo3dSet { look: Look, svg: str, color: ui.Color, material: str, depth: f32, from: f32, to: f32, rays: u32 }
+pub struct Logo3dSet { look: Look, svg: str, material: str, depth: f32, from: f32, to: f32, rays: u32 }
 
 pub fn logo_3d_bind(mut p: bloodshot.FilmParams) -> Logo3dSet fails { bloodshot.Error } {
     Logo3dSet {
-        look: bind_look(mut p, Defaults { seconds: 3.0 })?
+        look: bind_look(mut p, Defaults { seconds: 4.0, world: MIRROR })?
         svg: words(mut p, "svg", "", 1024, "Path to an SVG with filled shapes. Empty uses the sample")?
-        color: tint(mut p, "color", rgb(0xFF4A0Au32), "One colour for the whole logo. The lighting shifts it a little")?
         material: pick(mut p, "material", "gloss", ["gloss", "metal", "glass"], "What it is made of. glass takes longer")?
         depth: amount(mut p, "depth", 0.3, 0.05, 1.0, "How thick it is, against a height of about 1.6")?
-        from: amount(mut p, "from", -62.0, -180.0, 180.0, "Turn at the start, in degrees")?
-        to: amount(mut p, "to", 16.0, -180.0, 180.0, "Turn at the end, in degrees")?
+        from: amount(mut p, "from", -205.0, -360.0, 360.0, "Turn at the start, in degrees")?
+        to: amount(mut p, "to", 14.0, -360.0, 360.0, "Turn at the end, in degrees")?
         rays: bind_rays(mut p)?
     }
 }
 
 @derive(Copy)
 pub struct Logo3d {
-    priv k: Look, priv logo: bloodshot.MeshId, priv card: bloodshot.MeshId, priv sweep: bloodshot.MeshId, priv color: ui.Color
+    priv k: Look, priv logo: bloodshot.MeshId, priv card: bloodshot.MeshId, priv sweep: bloodshot.MeshId, priv hoop: bloodshot.MeshId, priv mote: bloodshot.MeshId, priv color: ui.Color
     priv metal: bool, priv glass: bool, priv from: f32, priv to: f32, priv rays: u32, priv w: f32, priv h: f32
 }
 
@@ -38,8 +37,10 @@ pub fn logo_3d_film(s: Logo3dSet) -> bloodshot.Scene<Logo3d> needs { std.sys.Env
     })?
     if mesh.positions.is_empty() { fail bad("svg: it has no filled shapes; turn strokes and text into outlines first") }
     let g = bloodshot.Geometry3D {}
+    let floor = bloodshot.Mesh3D {}
+    floor.push_box(v3(-30.0, -0.1, -30.0), v3(30.0, 0.0, 30.0), 1.0)
     let rig = Logo3d {
-        k, logo: g.add(mesh), card: g.add(bloodshot.Mesh3D.panel()), sweep: g.add(bloodshot.Mesh3D.cyclorama(30.0, 10.0, -5.0, 2.5, 10.0)), color: s.color
+        k, logo: g.add(mesh), card: g.add(bloodshot.Mesh3D.panel()), sweep: g.add(floor), hoop: g.add(bloodshot.Mesh3D.cylinder(1.0, 0.03, 128, false)), mote: g.add(bloodshot.Mesh3D.icosphere(1.0, 1u32)), color: k.raw
         metal: s.material == "metal", glass: s.material == "glass", from: s.from, to: s.to, rays: s.rays, w: h * vw / vh, h
     }
     film(k, "Logo 3D", rig, move g, [])?
@@ -50,29 +51,45 @@ impl bloodshot.Painter for Logo3d {
         let k = r.k
         let t = k.clock(sample)
         v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
-            let u = ease_move(t / (k.dur * 0.92))
-            let mid = r.h / 2.0 + 0.05
-            let far = std.f32.max(r.h * 1.2, r.w * 1.14 * k.h / k.w) * 2.45 / mix(0.86, 1.06, u)
-            let lens = bloodshot.Camera3D.photograph(v3(0.0, mid + 0.25, far), v3(0.0, mid + 0.02, 0.0), far, 0.24, 0.5, 8.0)
-            stage.scene3d.begin(lens, bloodshot.Trace3D { spp: r.rays, bounces: if r.glass { 12u32 } else { 5u32 }, sample_key: .Some(7u64), denoise_passes: 3u32, environment: sky(k), exposure: if luma(k.bg) > 0.18 { 1.0 } else { 1.9 } })
-            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { log_contrast: 1.2, bloom_threshold: 1.1, bloom_radius_px: 60.0, bloom_intensity: if luma(k.bg) > 0.18 { 0.0 } else { 0.22 }, star_intensity: 0.0, vignette: 0.22, grain: 0.008, grain_seed: 7u32 })
+            let u = ease_out(t / (k.dur * 0.8))
+            let slow = t / k.dur
+            let mid = r.h / 2.0 + 0.12
+            let far = std.f32.max(r.h * 1.2, r.w * 1.14 * k.h / k.w) * 2.45 / mix(1.0, 1.3, ease_move(slow))
+            // The camera comes round from the side and down to the logo's level.
+            let a = radians(mix(34.0, -9.0, ease_move(slow)))
+            let lens = bloodshot.Camera3D.photograph(v3(std.f32.sin(a) * far, mix(mid + 1.1, mid * 0.62, ease_move(slow)), std.f32.cos(a) * far), v3(0.0, mid * 0.9, 0.0), far, 0.24, 0.5, 4.0)
+            stage.scene3d.begin(lens, bloodshot.Trace3D { spp: r.rays, bounces: if r.glass { 12u32 } else { 5u32 }, sample_key: .Some(7u64), denoise_passes: 3u32, environment: v3(0.014, 0.008, 0.005), exposure: 1.9 })
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { log_contrast: 1.15, bloom_threshold: 0.95, bloom_radius_px: 60.0, bloom_intensity: 0.26, star_intensity: 0.0, vignette: 0.24, grain: 0.01, grain_seed: 7u32 })
             let tone = v3(r.color.r, r.color.g, r.color.b)
             let stuff = if r.glass {
                 // Light is soaked up in the colours the glass isn't.
                 bloodshot.Material3D { albedo: v3(1.0, 1.0, 1.0), roughness: 0.02, ior: 1.5, sigma_a: v3(1.6 * (1.0 - tone.x), 1.6 * (1.0 - tone.y), 1.6 * (1.0 - tone.z)) }
             } else if r.metal { bloodshot.Material3D { albedo: tone, metallic: 1.0, roughness: 0.24 } }
-            else { bloodshot.Material3D { albedo: v3(tone.x, tone.y * 1.7, tone.z * 0.5), roughness: 0.34, clearcoat: 0.9, coat_roughness: 0.14 } }
+            else { bloodshot.Material3D { albedo: v3(tone.x, tone.y * 2.6, tone.z * 0.5), roughness: 0.34, clearcoat: 0.9, coat_roughness: 0.14 } }
             stage.scene3d.instance(r.logo, bloodshot.Transform3D.at(v3(0.0, mid, 0.0)).yaw(radians(mix(r.from, r.to, u))), stuff)
-            stage.scene3d.instance(r.sweep, bloodshot.Transform3D {}, room(k))
+            stage.scene3d.instance(r.sweep, bloodshot.Transform3D {}, bloodshot.Material3D { albedo: v3(0.012, 0.008, 0.006), roughness: 0.1, clearcoat: 0.5, coat_roughness: 0.04 })
             let up = v3(0.0, 1.0, 0.0)
+            let aim = v3(0.0, mid, 0.0)
+            // Neon hoops behind the logo: they light its edges and stand in the floor. They follow most of the camera's swing, so they stay behind it.
+            let back = a * 0.82
+            let pulse = 0.85 + 0.15 * std.f32.sin(t * 3.0)
+            for i in 0..3 {
+                let f = i.to_f32()
+                let wide = (1.05 + 0.42 * f) * arrive(t, 0.1 + 0.16 * f, 0.9)
+                if wide <= 0.01 { continue }
+                let hoop = bloodshot.Transform3D.at(v3(0.0 - std.f32.sin(back) * (1.3 + 0.75 * f), mid, 0.0 - std.f32.cos(back) * (1.3 + 0.75 * f))).yaw(back + radians((14.0 - 9.0 * f) * std.f32.sin(slow * 3.1))).pitch(1.5707963)
+                stage.scene3d.instance(r.hoop, hoop.scaled(wide, 1.0, wide), bloodshot.Material3D { albedo: v3(0.0, 0.0, 0.0), emission: v3(6.5, 2.3, 0.45).mul(pulse / (1.0 + 0.9 * f)) })
+            }
             // The key light travels, so a highlight runs across the faces as they turn.
-            let aim = v3(0.0, 0.75, 0.0)
-            stage.scene3d.area_light(r.card, v3(mix(-4.2, 1.6, u), 2.6, 2.4), aim, up, 0.5, 2.6, v3(80.0, 72.0, 62.0).mul(if luma(k.bg) > 0.18 { 0.45 } else { 1.0 }))
-            stage.scene3d.area_light(r.card, v3(2.4, 2.4, -1.4), aim, up, 0.8, 2.4, v3(26.0, 34.0, 48.0))
-            // Glass only shows what is behind it, so the wall there gets a pool of light.
-            if r.glass && luma(k.bg) <= 0.18 { stage.scene3d.area_light_onesided(r.card, v3(0.0, 1.0, -1.7), v3(0.0, 1.1, -5.0), up, 0.7, 0.7, v3(70.0, 66.0, 60.0)) }
-            stage.scene3d.area_light_onesided(r.card, v3(0.0, 0.8, -1.5), v3(0.0, 1.2, -5.0), up, 1.5, 1.1, v3(r.color.r, r.color.g * 1.7, r.color.b).mul(if luma(k.bg) > 0.18 { 12.0 } else { 240.0 }))
-            stage.scene3d.area_light(r.card, v3(3.0, 1.4, 3.2), aim, up, 1.6, 2.0, v3(9.0, 10.0, 12.0))
+            stage.scene3d.area_light(r.card, v3(mix(-4.4, -1.6, ease_move(slow)), 3.6, 3.4), aim, up, 0.9, 1.6, v3(66.0, 56.0, 44.0))
+            stage.scene3d.area_light(r.card, v3(3.6, 3.4, -1.6), aim, up, 0.9, 1.6, v3(60.0, 26.0, 8.0))
+            stage.scene3d.area_light(r.card, v3(3.6, 4.0, 3.0), aim, up, 1.4, 1.4, v3(9.0, 8.5, 9.0))
+            // Dust hangs in the light.
+            for i in 0..70u64 {
+                let p = v3(2.6 * jitter(21u32, i) + 0.12 * std.f32.sin(t * 0.7 + i.to_f32()), 1.3 + 1.3 * jitter(22u32, i) + 0.05 * t, -0.8 + 1.9 * jitter(23u32, i))
+                let big = 0.0035 + 0.002 * jitter(24u32, i)
+                stage.scene3d.instance(r.mote, bloodshot.Transform3D.at(p).scaled(big, big, big), bloodshot.Material3D { albedo: v3(0.0, 0.0, 0.0), emission: v3(1.8, 0.9, 0.35) })
+            }
         }
     }
 }

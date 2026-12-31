@@ -16,7 +16,7 @@ Use the MCP tools if they are connected, otherwise the CLI (`src/cli.ts help` in
 
 - A claim: `headline`. A claim with one number: `big-number`. Several numbers: `bar-chart`.
 - Someone else's words: `highlight`. Evidence you have a picture of: `annotate`.
-- A product: `screen-3d` with a real screenshot. A brand: `logo-3d` with its SVG.
+- A brand: `logo-3d` with its SVG.
 - See-through over footage: set `background` to false and save as `.mov` (2D only).
 
 ## Making it good
@@ -25,8 +25,8 @@ Use the MCP tools if they are connected, otherwise the CLI (`src/cli.ts help` in
 - Mark the words that matter with `*asterisks*`. Mark one phrase, not three.
 - Highlight one bar, the one being talked about.
 - `format: vertical` for Shorts and Reels. The layout is redone for it, so check it separately.
-- Keep `style`, `accent` and `font` the same across one video.
-- `paper` moves 12 times a second like cut paper; `dark` and `light` move smoothly.
+- Every preset has one fixed look. Pick by content first, then by mood. `accent` is the only colour setting: use it for a brand, the same one across a video.
+- `highlight` and `annotate` move 12 times a second like cut paper; the rest move smoothly.
 - Leave at least a second of stillness at the end for reading: raise `seconds` for longer text.
 - Numbers show exactly as you write them ("$1,204", "99.9%"). Write only numbers you can source.
 - Render 3D with `quality: draft` until the framing is right, then remove it for the final.

@@ -1,11 +1,11 @@
 /// A picture the camera moves in on while a pen circles, boxes, underlines or points at one spot, then names it.
 namespace bloodshot.firemotion
 
-pub struct AnnotateSet { look: Look, image: str, x: f32, y: f32, w: f32, h: f32, mark: str, label: str, zoom: f32, pen: ui.Color }
+pub struct AnnotateSet { look: Look, image: str, x: f32, y: f32, w: f32, h: f32, mark: str, label: str, zoom: f32 }
 
 pub fn annotate_bind(mut p: bloodshot.FilmParams) -> AnnotateSet fails { bloodshot.Error } {
     // It has a camera move of its own.
-    let look = Look { push: 0.0, ..bind_look(mut p, Defaults { seconds: 5.0, style: "paper" })? }
+    let look = Look { push: 0.0, ..bind_look(mut p, Defaults { seconds: 5.0, world: PRINT })? }
     AnnotateSet {
         look
         image: words(mut p, "image", "", 1024, "Path to a PNG or JPEG. Empty uses the sample")?
@@ -16,7 +16,6 @@ pub fn annotate_bind(mut p: bloodshot.FilmParams) -> AnnotateSet fails { bloodsh
         mark: pick(mut p, "mark", "circle", ["circle", "box", "underline", "arrow"], "What the pen draws")?
         label: words(mut p, "label", "The biggest one", 80, "Name for the spot. Empty for none")?
         zoom: amount(mut p, "zoom", 1.1, 1.0, 3.0, "How much closer the camera gets")?
-        pen: tint(mut p, "pen", look.accent, "Pen and label colour")?
     }
 }
 
@@ -29,7 +28,7 @@ pub fn annotate_film(s: AnnotateSet) -> bloodshot.Scene<Annotate> needs { std.sy
     let path = if s.image == "" { "${home()}/assets/sample.png" } else { s.image.clone() }
     let a = aspect(path)?
     let label = fit("label", s.label, Fit { face: k.head, w: k.safe().w * 0.8, h: 80.0, size: if k.tall { 30.0 } else { 32.0 }, least: 16.0, lead: 1.2, lines: 2 })?
-    film(k, "Annotate", Annotate { k, a, spot: ui.Rect.new(s.x / 100.0, s.y / 100.0, s.w / 100.0, s.h / 100.0), mark: s.mark.clone(), label, zoom: s.zoom, pen: s.pen },
+    film(k, "Annotate", Annotate { k, a, spot: ui.Rect.new(s.x / 100.0, s.y / 100.0, s.w / 100.0, s.h / 100.0), mark: s.mark.clone(), label, zoom: s.zoom, pen: k.raw },
         bloodshot.Geometry3D {}, [bloodshot.ImageSpec { slot: 1u32, path }])?
 }
 

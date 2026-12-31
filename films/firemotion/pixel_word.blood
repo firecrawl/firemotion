@@ -1,26 +1,33 @@
-/// A pixel shape is struck, bursts into rubble, and the rubble builds a word. From Beacon's `pixels`.
+/// A toy made of glossy cubes is struck, bursts into rubble, and the rubble builds a word while the camera swings
+/// round it. Every cube is solid and ray traced. From Beacon's Voxel Burst.
 namespace bloodshot.firemotion
 
-pub struct PixelWordSet { look: Look, word: str, shape: str }
+pub struct PixelWordSet { look: Look, word: str, shape: str, rays: u32 }
 
 pub fn pixel_word_bind(mut p: bloodshot.FilmParams) -> PixelWordSet fails { bloodshot.Error } {
     PixelWordSet {
-        look: bind_look(mut p, Defaults { seconds: 4.5 })?
+        look: bind_look(mut p, Defaults { seconds: 5.0, world: VOXEL })?
         word: words(mut p, "word", "FAST", 12, "Up to 8 letters, digits or ! ? . - + %")?
         shape: pick(mut p, "shape", "rocket", ["rocket", "heart", "block"], "What bursts")?
+        rays: bind_rays(mut p)?
     }
 }
 
-@derive(Copy)
-struct Cell { x: f32, y: f32, ink: ui.Color }
-@derive(Copy)
-struct Cube { a: Cell, b: Cell, named: bool, shown: bool, vx: f32, vy: f32, y0: f32, rest: f32, late: f32, land: f32, spin: f32, j: f32 }
-@derive(Copy)
-struct Spot { x: f32, y: f32, turn: f32 }
-
+/// Side of a cube in the world. A shape is about 31 of them tall.
+priv const S: f32 = 0.05
 priv const HIT: f32 = 1.0
-priv const BUILD: f32 = 1.75
-priv const FALL: f32 = 1500.0
+priv const BUILD: f32 = 1.8
+priv const DONE: f32 = 2.75
+priv const G: f32 = 7.5
+/// Which way the word faces, in degrees round the stage. The camera ends in front of it.
+priv const FACE: f32 = 150.0
+
+@derive(Copy)
+struct Cell { p: bloodshot.V3, ink: bloodshot.V3 }
+@derive(Copy)
+struct Cube { a: Cell, b: Cell, named: bool, shown: bool, v: bloodshot.V3, axis: bloodshot.V3, spin: f32, rest: f32, late: f32, land: f32, go: f32, near: f32 }
+@derive(Copy)
+struct Spot { p: bloodshot.V3, turn: f32 }
 
 /// Each letter's 5 by 7 dots, read left to right and down.
 priv fn letter(c: u32) -> Option<u64> {
@@ -91,141 +98,265 @@ priv fn shuffle(mut cells: Vec<Cell>, mut d: Dice) {
     }
 }
 
-priv fn rocket_ink(k: Look, x: f32, y: f32) -> Option<ui.Color> {
-    let q = (y - 21.0) / 9.8
-    let r = if y < 21.0 { 4.9 } else { 4.9 * std.f32.sqrt(if q * q < 1.0 { 1.0 - q * q } else { 0.0 }) }
-    let dim = bloodshot.mix_color(k.bg, k.ink, 0.3)
-    if y >= 6.0 && x <= r {
-        let e = std.f32.sqrt(x * x + (y - 17.0) * (y - 17.0))
-        if y >= 23.0 || (y >= 10.0 && y < 12.0) { return .Some(k.accent) }
-        if e < 2.3 { return .Some(rgb(0x49D3FFu32)) }
-        if e < 3.5 { return .Some(dim) }
-        return .Some(k.ink)
-    }
-    let low = if x < 5.0 { 7.0 - x } else { 2.0 }
-    if y >= low && y <= 15.0 - (x - 4.0) * 1.7 && x > 4.0 { return .Some(k.accent) }
-    if y >= 4.0 && y < 6.0 && x <= 3.2 { return .Some(dim) }
-    if y < 4.0 && x < 0.8 + y * 0.6 { return .Some(rgb(if x < 1.0 { 0xFFD84Au32 } else { 0xFF9D2Eu32 })) }
-    .None
+priv fn unit(x: f32, y: f32, z: f32) -> bloodshot.V3 { let n = std.f32.max(0.01, root(x * x + y * y + z * z)); v3(x / n, y / n, z / n) }
+priv fn hue(hex: u32) -> bloodshot.V3 { let c = rgb(hex); v3(c.r, c.g, c.b) }
+priv fn size(x: f32) -> f32 { if x < 0.0 { 0.0 - x } else { x } }
+priv fn root(x: f32) -> f32 { std.f32.sqrt(std.f32.max(0.0, x)) }
+
+/// How far the rocket's body reaches from its middle, `y` cubes up.
+priv fn hull(y: f32) -> f32 {
+    if y < 6.0 || y > 31.0 { return -1.0 }
+    if y < 21.0 { return 4.9 }
+    let q = (y - 21.0) / 10.2
+    4.9 * root(1.0 - q * q)
 }
-priv fn shape_ink(k: Look, shape: str, x: f32, y: f32) -> Option<ui.Color> {
-    let ax = if x < 0.0 { 0.0 - x } else { x }
-    if shape == "rocket" { return rocket_ink(k, ax / 2.0, y / 2.0) }
-    if shape == "heart" {
-        let hx = ax / 19.0
-        let hy = (y - 30.0) / 19.0
-        let g = hx * hx + hy * hy - 1.0
-        return if g * g * g - hx * hx * hy * hy * hy <= 0.0 { .Some(k.accent) } else { .None }
+/// The colour of a cube of the shape, or nothing where the shape is empty. `x`, `z` from its middle, `y` from the floor.
+priv fn solid(shape: str, accent: bloodshot.V3, x: f32, y: f32, z: f32) -> Option<bloodshot.V3> {
+    let white = hue(0xF3F6FFu32)
+    if shape == "rocket" {
+        let far = root(x * x + z * z)
+        if far <= hull(y) {
+            // Two portholes, front and back.
+            let e = root(x * x + (y - 17.0) * (y - 17.0))
+            if size(z) > 2.6 && e < 1.9 { return .Some(hue(0x49D3FFu32)) }
+            if size(z) > 2.0 && e < 3.2 { return .Some(hue(0x1C2A55u32)) }
+            return .Some(if y >= 23.0 || (y >= 10.0 && y < 12.0) { accent } else { white })
+        }
+        // Four fins.
+        let out = std.f32.max(size(x), size(z))
+        let thin = std.f32.min(size(x), size(z))
+        let low = if out < 6.0 { 4.0 } else { 1.0 }
+        if thin < 1.0 && out > 3.0 && out < 9.5 && y >= low && y <= 15.0 - (out - 4.0) * 1.7 { return .Some(accent) }
+        if y >= 4.0 && y < 6.0 && far <= 3.2 { return .Some(hue(0x39415Eu32)) }
+        if y < 4.0 && far < 0.7 + y * 0.6 { return .Some(hue(if far < 1.0 { 0xFFD84Au32 } else { 0xFF9D2Eu32 })) }
+        return .None
     }
-    if ax <= 16.0 && y >= 14.0 && y <= 46.0 { .Some(if ax > 13.0 || y < 17.0 || y > 43.0 { k.ink } else { k.accent }) } else { .None }
+    if shape == "heart" {
+        let hx = x / 10.5
+        let hy = (y - 11.0) / 10.5
+        let hz = z / 6.5
+        let g = hx * hx + 1.6 * hz * hz + hy * hy - 1.0
+        return if g * g * g - hx * hx * hy * hy * hy - 0.1 * hz * hz * hy * hy * hy <= 0.0 { .Some(accent) } else { .None }
+    }
+    if size(x) > 7.0 || size(z) > 7.0 || y > 14.0 { return .None }
+    let edges: u64 = (if size(x) > 5.0 { 1 } else { 0 }) + (if size(z) > 5.0 { 1 } else { 0 }) + (if y < 2.0 || y > 12.0 { 1 } else { 0 })
+    .Some(if edges >= 2 { white } else { accent })
 }
 
-pub struct PixelWord { priv k: Look, priv cubes: Vec<Cube>, priv floor: f32, priv mid: f32, priv from: f32, priv to: f32 }
+pub struct PixelWord {
+    priv k: Look, priv cubes: Vec<Cube>, priv cube: bloodshot.MeshId, priv card: bloodshot.MeshId, priv floor: bloodshot.MeshId
+    priv ring: bloodshot.MeshId, priv wall: Vec<bloodshot.MeshId>, priv strike: bloodshot.V3, priv toy: f32, priv toy_w: f32, priv wide: f32, priv high: f32, priv rays: u32
+}
 
 pub fn pixel_word_film(s: PixelWordSet) -> bloodshot.Scene<PixelWord> needs { std.sys.Env } fails { bloodshot.Error } {
     let k = s.look
+    if !k.backdrop { fail bad("background: 3D presets can't be see-through") }
     let glyphs: Vec<u64> = []
     for c in s.word.trim().chars() {
         let .Some(g) = letter(c) else { fail bad("word: only letters, digits, spaces and ! ? . - + % can be drawn in pixels") }
         glyphs.push(g)
     }
     if glyphs.is_empty() || glyphs.len() > 8 { fail bad("word: give it 1 to 8 characters") }
-    let floor = if k.tall { 830.0 } else { k.h * 0.9 }
-    let mid = k.w / 2.0
-    let unit: f32 = if k.tall { 10.0 } else { 7.0 }
+    let accent = v3(k.raw.r, k.raw.g, k.raw.b)
+    let d = Dice { s: 7u32 }
+    // Only cubes that show: one with a neighbour on every side is left out.
     let shape: Vec<Cell> = []
-    for y in 0..62 { for x in 0..41 {
-        let fx = x.to_f32() - 20.0
-        if shape_ink(k, s.shape, fx, y.to_f32()) is .Some(ink) { shape.push(Cell { x: mid + fx * unit, y: floor - 20.0 - y.to_f32() * unit, ink }) }
-    } }
-    // Split each dot of the word as finely as the drawing budget allows.
-    let dots: u64 = 0
-    for g in glyphs { for i in 0..35u64 { if (g >> i) & 1u64 == 1u64 { dots += 1 } } }
-    let sub: u64 = 6
-    while sub > 2 && dots * sub * sub > 1500 { sub -= 1 }
-    let cols = (glyphs.len() * 6 - 1).to_f32()
-    let to = std.f32.min((k.w - (if k.tall { 72.0 } else { 100.0 })) / cols, k.h * 0.4 / 7.0) / sub.to_f32()
-    let left = mid - cols * sub.to_f32() * to / 2.0 + to / 2.0
-    let top = (if k.tall { 400.0 } else { k.h * 0.46 }) - 3.5 * sub.to_f32() * to
+    let toy: f32 = 0.0
+    let toy_w: f32 = 0.0
+    for yi in 0..34 { for xi in 0..22 { for zi in 0..22 {
+        let x = xi.to_f32() - 10.5
+        let y = yi.to_f32() + 0.5
+        let z = zi.to_f32() - 10.5
+        let .Some(ink) = solid(s.shape, accent, x, y, z) else { continue }
+        let hidden = solid(s.shape, accent, x + 1.0, y, z) is .Some(_) && solid(s.shape, accent, x - 1.0, y, z) is .Some(_)
+            && solid(s.shape, accent, x, y + 1.0, z) is .Some(_) && solid(s.shape, accent, x, y - 1.0, z) is .Some(_)
+            && solid(s.shape, accent, x, y, z + 1.0) is .Some(_) && solid(s.shape, accent, x, y, z - 1.0) is .Some(_)
+        if hidden { continue }
+        toy = std.f32.max(toy, (y + 0.5) * S)
+        // It is seen from every side, so its corners count.
+        toy_w = std.f32.max(toy_w, 2.0 * root(x * x + z * z) * S)
+        shape.push(Cell { p: v3(x * S, y * S, z * S), ink: ink.mul(0.84 + 0.14 * roll(mut d)) })
+    } } }
+    // On a phone the letters are taller, so the word fills more of the frame.
+    let up: u64 = if !k.tall { 2 } else if glyphs.len() <= 5 { 4 } else { 3 }
+    let cols = (glyphs.len() * 12 - 2).to_f32()
     let word: Vec<Cell> = []
+    let sin = std.f32.sin(radians(FACE))
+    let cos = std.f32.cos(radians(FACE))
     for l in 0..glyphs.len() { for r in 0..7u64 { for q in 0..5u64 {
         if (glyphs[l] >> (34 - r * 5 - q)) & 1u64 == 0u64 { continue }
-        for a in 0..sub { for b in 0..sub {
-            word.push(Cell { x: left + ((l * 6 + q) * sub + a).to_f32() * to, y: top + (r * sub + b).to_f32() * to, ink: if l + 1 == glyphs.len() { k.accent } else { k.ink } })
-        } }
+        for a in 0..2u64 { for b in 0..up { for c in 0..3u64 {
+            let x = (((l * 6 + q) * 2 + a).to_f32() + 0.5 - cols / 2.0) * S
+            let y = (7 * up - 1 - r * up - b).to_f32() * S + S / 2.0
+            let z = (c.to_f32() - 1.0) * S
+            word.push(Cell { p: v3(x * cos + z * sin, y, z * cos - x * sin), ink: (if l + 1 == glyphs.len() { accent } else { hue(0xF3F6FFu32) }).mul(0.88 + 0.1 * roll(mut d)) })
+        } } }
     } } }
-    let d = Dice { s: 7u32 }
     shuffle(mut shape, mut d)
     shuffle(mut word, mut d)
+    let strike = v3(0.2, toy * 0.72, 0.2)
     let cubes: Vec<Cube> = []
-    let hx = mid + 7.0 * unit
-    let hy = floor - 45.0 * unit
     for i in 0..(if shape.len() > word.len() { shape.len() } else { word.len() }) {
         let a = shape[i % shape.len()]
-        let dx = a.x - hx
-        let dy = a.y - hy
-        let far = std.f32.max(1.0, std.f32.sqrt(dx * dx + dy * dy))
-        let f = 620.0 / (1.0 + far * 0.004)
-        let vx = (dx / far * f + (roll(mut d) - 0.5) * 420.0) * (if k.w < 600.0 { 0.55 } else { 1.0 })
-        let vy = dy / far * f * 0.5 - 420.0 * roll(mut d) - 60.0
-        let p = roll(mut d)
-        let rest = floor - p * p * p * 46.0
-        let y0 = std.f32.min(a.y, rest)
-        let land = (0.0 - vy + std.f32.sqrt(vy * vy + 2.0 * FALL * (rest - y0))) / FALL
-        let spin = (roll(mut d) - 0.5) * 22.0
+        let off = v3(a.p.x - strike.x, a.p.y - strike.y, a.p.z - strike.z)
+        let far = std.f32.max(0.02, root(off.x * off.x + off.y * off.y + off.z * off.z))
+        let f = 3.1 / (1.0 + far * 1.6)
+        let v = v3(
+            off.x / far * f + (roll(mut d) - 0.5) * 2.2
+            off.y / far * f * 0.5 + 2.4 * roll(mut d) + 0.3
+            off.z / far * f + (roll(mut d) - 0.5) * 2.2
+        )
+        // Rubble nobody needs is thrown wide, clear of the word.
+        if i >= word.len() { v = v3(v.x * 2.1, v.y, v.z * 2.1) }
+        let heap = roll(mut d)
+        let rest = S * (0.5 + 2.4 * heap * heap * heap)
+        let land = (v.y + root(v.y * v.y + 2.0 * G * std.f32.max(0.0, a.p.y - rest))) / G
         let named = i < word.len()
-        cubes.push(Cube { a, b: if named { word[i] } else { a }, named, shown: i < shape.len(), vx, vy, y0, rest, late: far * 0.0003, land, spin, j: roll(mut d) })
+        let b = if named { word[i] } else { a }
+        cubes.push(Cube {
+            a, b, named, shown: i < shape.len(), v, axis: unit(roll(mut d) - 0.5, roll(mut d) - 0.5, roll(mut d) - 0.45)
+            spin: 7.0 + 12.0 * roll(mut d), rest, late: far * 0.08, land
+            go: BUILD + b.p.y / (up * 7).to_f32() / S * 0.3 + roll(mut d) * 0.22, near: ui.clamp01(1.0 - far * 1.7)
+        })
     }
-    film(k, "Pixel word", PixelWord { k, cubes, floor, mid, from: unit * 0.92, to: to * 0.94 }, bloodshot.Geometry3D {}, [])?
+    let g = bloodshot.Geometry3D {}
+    let cube = bloodshot.Mesh3D {}
+    cube.push_beveled_box(v3(0.94, 0.94, 0.94), 0.07, 2, bloodshot.Transform3D {})
+    let floor = bloodshot.Mesh3D {}
+    floor.push_box(v3(-40.0, -0.1, -40.0), v3(40.0, 0.0, 40.0), 1.0)
+    let ring = bloodshot.Mesh3D.cylinder(1.0, 0.004, 96, false)
+    // The sky is a stack of glowing hoops, brightest at the horizon. The lens blurs them into one gradient.
+    let wall: Vec<bloodshot.MeshId> = []
+    for i in 0..70 { wall.push(g.add(bloodshot.Mesh3D.cylinder(16.0, 0.17, 72, false))) }
+    let rig = PixelWord {
+        k, cubes, cube: g.add(cube), card: g.add(bloodshot.Mesh3D.panel()), floor: g.add(floor), ring: g.add(ring), wall
+        strike, toy, toy_w, wide: cols * S, high: (7 * up).to_f32() * S, rays: s.rays
+    }
+    // The blur is in the rays, not in repeated drawings.
+    film(k, "Pixel word", move rig, move g, [], false)?
 }
 
+/// Where a cube is `dt` after the hit: thrown, landing, hopping once, sliding to a stop.
 priv fn fly(c: Cube, dt: f32) -> Spot {
     let t = std.f32.max(0.0, dt - c.late)
     let a = std.f32.min(t, c.land)
     let b = std.f32.max(0.0, t - c.land)
-    let slide = a + (1.0 - std.f32.exp(-9.0 * b)) / 11.0
-    Spot { x: c.a.x + c.vx * slide, y: if b > 0.0 { c.rest } else { c.y0 + c.vy * a + FALL * a * a / 2.0 }, turn: c.spin * slide }
+    let slide = a + (1.0 - std.f32.exp(-6.0 * b)) / 8.0
+    let hop = std.f32.max(0.0, 0.9 * b - G * b * b / 2.0)
+    Spot { p: v3(c.a.p.x + c.v.x * slide, if b > 0.0 { c.rest + hop } else { c.a.p.y + c.v.y * a - G * a * a / 2.0 }, c.a.p.z + c.v.z * slide), turn: c.spin * slide }
 }
-priv fn tile(mut stage: bloodshot.Stage, x: f32, y: f32, size: f32, turn: f32, ink: ui.Color) {
-    let c = std.f32.cos(turn) * size / 2.0
-    let s = std.f32.sin(turn) * size / 2.0
-    stage.fill_polygon([
-        ui.canvas.Pt { x: x - c + s, y: y - s - c }, ui.canvas.Pt { x: x + c + s, y: y + s - c }
-        ui.canvas.Pt { x: x + c - s, y: y + s + c }, ui.canvas.Pt { x: x - c - s, y: y - s + c }
-    ], ink, 1.0)
+priv fn Cube.at(c: Cube, t: f32) -> Spot {
+    if t < HIT {
+        // It leans away from what is coming.
+        let lean = 0.1 * ease_move((t - HIT + 0.3) / 0.3)
+        return Spot { p: v3(c.a.p.x - lean * c.a.p.y, c.a.p.y + 0.02 + 0.02 * std.f32.sin(t * 4.0), c.a.p.z - lean * c.a.p.y), turn: 0.0 }
+    }
+    if !c.named || t <= c.go { return fly(c, t - HIT) }
+    let u = ui.clamp01((t - c.go) / 0.46)
+    let from = fly(c, c.go - HIT)
+    let m = u - 1.0
+    let up = 1.0 + 2.3 * m * m * m + 1.3 * m * m
+    let over = ease_move(u)
+    // Up first, then across.
+    let arc = 0.35 * std.f32.sin(3.1415927 * u) * (1.0 - u * 0.4)
+    Spot { p: v3(mix(from.p.x, c.b.p.x, over), mix(from.p.y, c.b.p.y, up) + arc, mix(from.p.z, c.b.p.z, over)), turn: from.turn * (1.0 - over) }
+}
+priv fn Spot.pose(s: Spot, axis: bloodshot.V3, face: f32) -> bloodshot.Transform3D {
+    let still = bloodshot.Transform3D.at(s.p).yaw(face)
+    (if s.turn == 0.0 { still } else { still.rotated_about(axis, s.turn) }).scaled(S, S, S)
+}
+
+/// From `a` to `b` with speeds `va` and `vb` (per second) at the ends, `long` seconds apart.
+priv fn glide(a: f32, va: f32, b: f32, vb: f32, long: f32, u: f32) -> f32 {
+    let u2 = u * u
+    let u3 = u2 * u
+    (2.0 * u3 - 3.0 * u2 + 1.0) * a + (u3 - 2.0 * u2 + u) * long * va + (3.0 * u2 - 2.0 * u3) * b + (u3 - u2) * long * vb
+}
+/// Which way the camera looks from, in degrees: round the toy, a fast swing through the burst, then a slow turn past the word.
+priv fn swing(t: f32) -> f32 {
+    if t < HIT { return -62.0 + 40.0 * t }
+    if t < DONE { return glide(-22.0, 40.0, FACE - 27.0, 24.0, DONE - HIT, (t - HIT) / (DONE - HIT)) }
+    FACE - 27.0 + 24.0 * (1.0 - std.f32.exp(-0.55 * (t - DONE))) / 0.55
+}
+priv fn PixelWord.lens(r: PixelWord, t: f32) -> bloodshot.Camera3D {
+    let k = r.k
+    let tall = k.h / k.w
+    let toy = std.f32.max(r.toy * 1.42, r.toy_w * 1.2 * tall)
+    let word = std.f32.max(1.5, std.f32.max(r.high * (if k.tall { 2.0 } else { 1.5 }), r.wide * (if k.tall { 1.3 } else { 1.2 }) * tall))
+    let u = ease_move((t - HIT - 0.15) / 1.5)
+    // View height at the subject: a push in on the toy, back with the burst, and in again on the word.
+    let see = mix(toy * mix(1.12, 0.96, t / HIT), word * mix(1.1, 0.98, ui.clamp01((t - DONE) / 2.2)), u) + 0.5 * std.f32.sin(3.1415927 * u)
+    let far = see * 0.5 / 0.24
+    let low = std.f32.exp(-7.0 * (t - HIT - 0.45) * (t - HIT - 0.45))
+    let aim = mix(r.toy * 0.5, r.high * 0.5 - (if k.tall { 0.07 * see } else { 0.03 }), u)
+    let high = mix(aim + 0.34, 0.3 + r.high * 0.5 + 0.05 * far, u) * (1.0 - 0.7 * low) + 0.12
+    let shake = if t > HIT { 0.05 * std.f32.exp(-9.0 * (t - HIT)) } else { 0.0 }
+    let a = radians(swing(t))
+    let eye = v3(std.f32.sin(a) * far + shake * std.f32.sin(t * 91.0), high + shake * std.f32.sin(t * 113.0), std.f32.cos(a) * far)
+    bloodshot.Camera3D.photograph(eye, v3(0.0, aim, 0.0), far, 0.24, 0.5, 5.6)
 }
 
 impl bloodshot.Painter for PixelWord {
     fn draw(r: PixelWord, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
         let k = r.k
-        let t0 = k.clock(sample)
-        let t = t0 * k.pace(2.9)
-        v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-            k.ground(mut stage, mut v, t0, 0.5, mix(0.72, 0.46, ease_move((t - BUILD) / 0.8)), std.f32.max(flare(t, HIT), 0.7 * flare(t, BUILD + 0.95)))
-            k.group(mut stage, v, t0, 1.0)
+        let pace = k.pace(3.2)
+        let t = k.clock(sample) * pace
+        let t1 = t + 0.5 / k.fps.to_f32() * pace
+        v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v => }
+        let hot = flare(t, HIT)
+        // The sky stands well behind the camera, however far back a long word puts it.
+        let sky = std.f32.max(1.0, r.wide * 1.3 * k.h / k.w / 5.0)
+        stage.scene3d.begin_shutter(r.lens(t), r.lens(t1), bloodshot.Trace3D {
+            spp: r.rays, bounces: 4u32, sample_key: .Some(7u64), denoise_passes: 3u32, environment: v3(0.012, 0.022, 0.07), exposure: 1.1 + 0.7 * hot * hot + 0.5 * ease_move((t - BUILD) / 0.9)
+        })
+        stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { log_contrast: 1.12, bloom_threshold: 0.95, bloom_radius_px: 54.0, bloom_intensity: 0.16 + 0.35 * hot, star_intensity: 0.0, vignette: 0.24, grain: 0.008, grain_seed: 7u32 })
+        for i in 0..r.wall.len() {
+            let h = i.to_f32() * 0.168
+            let glow = std.f32.exp(-0.6 * h)
+            stage.scene3d.instance(r.wall[i], bloodshot.Transform3D.at(v3(0.0, h * sky, 0.0)).scaled(sky, sky, sky), bloodshot.Material3D { albedo: v3(0.0, 0.0, 0.0), emission: v3(0.002 + 0.008 * glow, 0.004 + 0.055 * glow, 0.012 + 0.5 * glow) })
         }
-        let flash = if t >= HIT { std.f32.exp(-12.0 * (t - HIT)) * 0.7 } else { 0.0 }
+        stage.scene3d.instance(r.floor, bloodshot.Transform3D {}, bloodshot.Material3D { albedo: v3(0.006, 0.008, 0.02), roughness: 0.13, clearcoat: 0.6, coat_roughness: 0.05 })
         for c in r.cubes {
             if t < HIT && !c.shown { continue }
-            let p = if t < HIT { Spot { x: c.a.x, y: c.a.y + std.f32.sin(t * 4.0) * 4.0, turn: 0.0 } } else { fly(c, t - HIT) }
-            let u: f32 = 0.0
-            let go = BUILD + (c.b.x / k.w) * 0.5 + c.j * 0.12
-            if c.named && t > go {
-                u = ui.clamp01((t - go) / 0.45)
-                let e = fly(c, go - HIT)
-                let m = u - 1.0
-                p = Spot { x: mix(e.x, c.b.x, ease_move(u)), y: mix(e.y, c.b.y, 1.0 + 2.1 * m * m * m + 1.1 * m * m), turn: e.turn * (1.0 - ease_move(u)) }
-            }
-            let ink = bloodshot.mix_color(bloodshot.mix_color(c.a.ink, c.b.ink, ui.clamp01(u * 1.6)), rgb(0xFFE9B0u32), flash)
-            tile(mut stage, p.x, p.y, mix(r.from, r.to, u), p.turn, ink)
+            let from = c.at(t)
+            let to = c.at(t1)
+            let face = if c.named { radians(FACE) * ease_move((t - c.go) / 0.46) } else { 0.0 }
+            let u = if c.named { ui.clamp01((t - c.go) / 0.4) } else { 0.0 }
+            let ink = v3(mix(c.a.ink.x, c.b.ink.x, u), mix(c.a.ink.y, c.b.ink.y, u), mix(c.a.ink.z, c.b.ink.z, u))
+            // Anything that glows is drawn as light alone, so a cube stops glowing once its own colour is as bright.
+            let burn = c.near * (if t > HIT { std.f32.exp(-7.0 * (t - HIT)) } else { 0.0 })
+            if burn < 0.12 { burn = 0.0 }
+            stage.scene3d.moving_instance(r.cube, from.pose(c.axis, face), to.pose(c.axis, face), bloodshot.Material3D { albedo: ink, roughness: 0.36, clearcoat: 0.7, coat_roughness: 0.12, emission: v3(5.0, 1.9, 0.5).mul(burn) })
         }
-        if t < HIT {
-            for i in 0..9 {
+        // The striker: a burning clump with a tail of embers.
+        if t < HIT + 0.02 {
+            for i in 0..26u64 {
                 let f = i.to_f32()
-                let u = (t - f * 0.018 - 0.5) / 0.5
+                let u = (t - f * 0.0035 - 0.42) / (HIT - 0.42)
                 if u <= 0.0 { continue }
-                tile(mut stage, mix(k.w + 40.0, r.mid + 7.0 * r.from, u * u), mix(-60.0, r.floor - 45.0 * r.from / 0.92, u * u), 34.0 - f * 3.2, t * 9.0, rgb(0xFF8A3Cu32))
+                let q = u * u
+                let spread = 0.05 + 0.003 * f
+                let p = v3(mix(3.4, r.strike.x, q) + spread * jitter(3u32, i), mix(3.0, r.strike.y, q) + spread * jitter(5u32, i), mix(2.6, r.strike.z, q) + spread * jitter(9u32, i))
+                let big = S * (1.9 - 0.055 * f)
+                stage.scene3d.instance(r.cube, bloodshot.Transform3D.at(p).rotated_about(v3(0.6, 0.7, 0.39), t * 9.0 + f).scaled(big, big, big), bloodshot.Material3D { albedo: v3(0.0, 0.0, 0.0), emission: v3(9.0, 2.6, 0.5).mul(1.0 - f / 27.0) })
             }
         }
+        // One thin ring runs out over the floor.
+        let out = (t - HIT) / 0.75
+        if out > 0.0 && out < 1.0 {
+            let wide = 0.3 + 3.4 * ease_out(out)
+            stage.scene3d.instance(r.ring, bloodshot.Transform3D.at(v3(0.0, 0.004, 0.0)).scaled(wide, 3.0, wide), bloodshot.Material3D { albedo: v3(0.0, 0.0, 0.0), emission: v3(5.0, 2.4, 1.0).mul((1.0 - out) * (1.0 - out)) })
+        }
+        // The lights ride with the camera, so the cubes stay modelled all the way round.
+        let a = radians(swing(t))
+        let aim = v3(0.0, 0.5, 0.0)
+        let up = v3(0.0, 1.0, 0.0)
+// They move out with the camera, or a long word would show them in the floor.
+        let key = a - 0.75
+        stage.scene3d.area_light(r.card, v3(std.f32.sin(key) * 4.2, 4.0, std.f32.cos(key) * 4.2).mul(sky), aim, up, 1.5 * sky, 1.5 * sky, v3(92.0, 84.0, 74.0).mul(sky * sky))
+        let rim = a + 2.5
+        stage.scene3d.area_light(r.card, v3(std.f32.sin(rim) * 3.2, 5.2, std.f32.cos(rim) * 3.2).mul(sky), aim, up, 1.4 * sky, 1.4 * sky, v3(14.0, 38.0, 130.0).mul(sky * sky))
+        let side = a + 1.25
+        stage.scene3d.area_light(r.card, v3(std.f32.sin(side) * 5.0, 1.6, std.f32.cos(side) * 5.0).mul(sky), aim, up, 1.4 * sky, 1.6 * sky, v3(12.0, 14.0, 20.0).mul(sky * sky))
     }
 }

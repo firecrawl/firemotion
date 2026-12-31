@@ -18,10 +18,23 @@ pub struct Look {
     pub dur: f32, pub fps: u32, pub head: u8
     /// How far the camera has pushed in by the last frame, and whether the light must end where it began.
     pub push: f32
+    /// Which of the worlds below it plays in, and the accent exactly as asked for.
+    pub world: u8, pub raw: ui.Color
 }
 
+/// Every preset has a world of its own: its colours, light, texture, type and way of moving. Agents can't mix them.
+pub const EMBER: u8 = 0u8
+pub const GLASS: u8 = 1u8
+pub const STUDIO: u8 = 2u8
+pub const PAPER: u8 = 3u8
+pub const PRINT: u8 = 4u8
+pub const PHOSPHOR: u8 = 5u8
+pub const BOLD_FLAT: u8 = 6u8
+pub const VOXEL: u8 = 7u8
+pub const MIRROR: u8 = 8u8
+
 /// What a preset may choose for itself before an agent changes it.
-pub struct Defaults { pub seconds: f64 = 5.0, pub style: str = "dark", pub font: str = "sans" }
+pub struct Defaults { pub seconds: f64 = 5.0, pub world: u8 = 0u8 }
 
 pub fn bad(why: str) -> bloodshot.Error { bloodshot.err(bloodshot.ErrorKind.InvalidInput, why) }
 pub fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
@@ -51,18 +64,19 @@ pub fn tint(mut p: bloodshot.FilmParams, name: str, initial: ui.Color, help: str
 
 pub fn bind_look(mut p: bloodshot.FilmParams, d: Defaults) -> Look fails { bloodshot.Error } {
     let format = pick(mut p, "format", "landscape", ["landscape", "vertical", "square"], "1920x1080, 1080x1920 or 1080x1080. The layout is redone for each")?
-    let style = pick(mut p, "style", d.style, ["paper", "dark", "light"], "Sets the default colours. paper adds texture and 12-drawings-a-second motion")?
-    let paper = style == "paper"
-    let (bg0, ink0, card0, accent0) = if paper { (0xEFE6D2u32, 0x1B1914u32, 0xFBF6E9u32, 0xC8372Du32) }
-        else if style == "light" { (0xF5F5F2u32, 0x15171Cu32, 0xFFFFFFu32, 0x2459E0u32) }
-        else { (0x0C0A0Au32, 0xFFF3E6u32, 0x1A1615u32, 0xFF5C1Au32) }
-    let asked = tint(mut p, "accent", rgb(accent0), "The one strong colour. Moved lighter or darker when it would vanish into the background")?
-    let bg = tint(mut p, "bg", rgb(bg0), "Background colour")?
-    let accent = readable(asked, bg)
-    let ink = tint(mut p, "ink", rgb(ink0), "Text colour")?
-    let card = tint(mut p, "card", rgb(card0), "Colour of cards and panels")?
-    let font = pick(mut p, "font", d.font, ["sans", "condensed", "display", "serif", "mono"], "Headline typeface")?
-    let motion = pick(mut p, "motion", "auto", ["auto", "smooth", "stepped"], "stepped holds each drawing for 1/12 s; auto uses it for paper")?
+    let world = d.world
+    let (bg, ink, card, accent0) = if world == GLASS { (rgb(0x040A24u32), rgb(0xFFFFFFu32), rgb(0x0D1330u32), 0x7FB4FFu32) }
+        else if world == STUDIO { (rgb(0xF3F4F6u32), rgb(0x12151Cu32), rgb(0xFFFFFFu32), 0x1F4FE0u32) }
+        else if world == PAPER { (rgb(0xE9DFC9u32), rgb(0x1B1914u32), rgb(0xFBF6E9u32), 0xFFDD3Cu32) }
+        else if world == PRINT { (rgb(0xFFC31Fu32), rgb(0x16130Cu32), rgb(0xFFFFFFu32), 0xD9261Cu32) }
+        else if world == PHOSPHOR { (rgb(0x020604u32), rgb(0xC4FFD6u32), rgb(0x04110Au32), 0x35F57Eu32) }
+        else if world == BOLD_FLAT { (rgb(0xFF4A08u32), rgb(0xFFF6E8u32), rgb(0xFFFFFFu32), 0xFF4A08u32) }
+        else if world == VOXEL { (rgb(0x020618u32), rgb(0xF3F6FFu32), rgb(0x0A0D1Cu32), 0xFF3048u32) }
+        else if world == MIRROR { (rgb(0x0B0603u32), rgb(0xFFF3DCu32), rgb(0x120A05u32), 0xFF4A0Au32) }
+        else { (rgb(0x0C0A0Au32), rgb(0xFFF3E6u32), rgb(0x1A1615u32), 0xFF5C1Au32) }
+    let raw = tint(mut p, "accent", rgb(accent0), "The one strong colour, for a brand. Leave it out to keep the preset's own")?
+    let accent = readable(raw, bg)
+    let paper = world == PAPER || world == PRINT
     let camera = pick(mut p, "camera", "push", ["push", "still"], "push keeps closing in slowly so the picture never freezes")?
     let backdrop = flag(mut p, "background", true, "false leaves the background out, to lay over footage. Render to .mov or .webm")?
     let ending = pick(mut p, "ending", "hold", ["hold", "fade"], "Hold the last picture, or fade it out")?
@@ -73,10 +87,10 @@ pub fn bind_look(mut p: bloodshot.FilmParams, d: Defaults) -> Look fails { blood
     Look {
         w: if tall || square { 540.0 } else { 960.0 }, h: if tall { 960.0 } else { 540.0 }, tall, square
         bg, ink, card, accent, soft: hush(ink, bg)
-        paper, stepped: motion == "stepped" || (motion == "auto" && paper), backdrop, fades: ending == "fade"
+        paper, stepped: paper, backdrop, fades: ending == "fade"
         dur, fps: if fps == "24" { 24u32 } else if fps == "60" { 60u32 } else { 30u32 }
         push: if camera == "push" { 0.055 } else { 0.0 }
-        head: if font == "condensed" { CONDENSED } else if font == "display" { DISPLAY } else if font == "serif" { SERIF } else if font == "mono" { MONO } else { HEAVY }
+        world, raw, head: if world == PAPER { SERIF } else if world == PRINT { CONDENSED } else if world == PHOSPHOR { MONO } else if world == BOLD_FLAT { DISPLAY } else { HEAVY }
     }
 }
 
@@ -99,12 +113,11 @@ pub fn Look.presence(k: Look, t: f32) -> f32 {
 /// Which of the four hand-redrawn versions a second to show.
 pub fn boil(t: f32) -> u32 { std.f32.floor(t * 4.0 + 0.01).to_u32() }
 
-/// The room: a pool of light in the accent colour that drifts and comes back by the last frame, falling off
-/// to dark corners. `x`, `y` place it (0 to 1). `punch` (0 to 1) makes it flare when something lands.
+/// The world behind everything. `x`, `y` (0 to 1) is where its light falls, `punch` (0 to 1) flares it when something lands.
 pub fn Look.ground(k: Look, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32, x: f32 = 0.5, y: f32 = 0.5, punch: f32 = 0.0) {
     if !k.backdrop { return }
     let _ = bloodshot.draw_panel(mut v, "ground", ui.Rect.new(0.0, 0.0, k.w, k.h), bloodshot.PanelSpec { fill: k.bg })
-    let pale = luma(k.bg) > 0.18
+    // The light drifts and is back where it began by the last frame.
     let turn = 6.2831853 * t / k.dur
     let ax = x + 0.07 * std.f32.sin(turn)
     let ay = y + 0.05 * std.f32.cos(turn)
@@ -116,27 +129,118 @@ pub fn Look.ground(k: Look, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot
         let v1 = (j + 1).to_f32() / down.to_f32()
         let v2 = j.to_f32() / down.to_f32()
         stage.fill_quad_gradient(
-            [ui.canvas.Pt { x: u0 * k.w, y: v2 * k.h }, ui.canvas.Pt { x: u1 * k.w, y: v2 * k.h }, ui.canvas.Pt { x: u1 * k.w, y: v1 * k.h }, ui.canvas.Pt { x: u0 * k.w, y: v1 * k.h }]
-            [k.lit(u0, v2, ax, ay, punch, pale), k.lit(u1, v2, ax, ay, punch, pale), k.lit(u1, v1, ax, ay, punch, pale), k.lit(u0, v1, ax, ay, punch, pale)])
+            [spot(u0 * k.w, v2 * k.h), spot(u1 * k.w, v2 * k.h), spot(u1 * k.w, v1 * k.h), spot(u0 * k.w, v1 * k.h)]
+            [k.lit(u0, v2, ax, ay, punch), k.lit(u1, v2, ax, ay, punch), k.lit(u1, v1, ax, ay, punch), k.lit(u0, v1, ax, ay, punch)])
     } }
+    if k.world == GLASS { k.glass_room(mut stage, mut v, t) }
+    else if k.world == STUDIO { k.studio_room(mut stage, t) }
+    else if k.world == PRINT { k.print_room(mut stage, t) }
+    else if k.world == PHOSPHOR { k.tube_room(mut stage, t) }
     if k.paper { stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { print_tooth: 0.4, vignette: 0.16, grain: 0.018, grain_seed: 7u32 }) }
-    else if pale { stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { vignette: 0.1, grain: 0.012, grain_seed: 7u32 }) }
+    else if k.world == STUDIO { stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { vignette: 0.1, grain: 0.008, grain_seed: 7u32 }) }
+    else if k.world == BOLD_FLAT { stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { vignette: 0.12, grain: 0.01, grain_seed: 7u32 }) }
+    else if k.world == GLASS { stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { bloom_threshold: 0.8, bloom_radius_px: 70.0, bloom_intensity: 0.09 + 0.25 * punch, halation_intensity: 0.0, vignette: 0.3, grain: 0.02, grain_seed: 7u32 }) }
+    else if k.world == PHOSPHOR { stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { bloom_threshold: 0.35, bloom_radius_px: 26.0, bloom_intensity: 0.34 + 0.3 * punch, halation_intensity: 0.0, ca_px: 1.0, vignette: 0.42, grain: 0.024, grain_seed: 7u32 }) }
     else { stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { bloom_threshold: 0.8, bloom_radius_px: 60.0, bloom_intensity: 0.05 + 0.3 * punch, halation_intensity: 0.0, ca_px: 0.4, vignette: 0.26, grain: 0.016, grain_seed: 7u32 }) }
 }
-/// The colour of the room at `u`, `w` with the light at `ax`, `ay`.
-priv fn Look.lit(k: Look, u: f32, w: f32, ax: f32, ay: f32, punch: f32, pale: bool) -> ui.Color {
+pub fn spot(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
+
+/// The colour of the world at `u`, `w` with the light at `ax`, `ay`.
+priv fn Look.lit(k: Look, u: f32, w: f32, ax: f32, ay: f32, punch: f32) -> ui.Color {
     let wide = std.f32.max(k.w, k.h)
     let dx = (u - ax) * k.w / wide
     let dy = (w - ay) * k.h / wide
     let near = std.f32.exp(-4.0 * (dx * dx + dy * dy))
-    if pale {
-        // On paper and white the light is white, with a breath of the accent far from it.
-        let edge = bloodshot.mix_color(k.bg, bloodshot.mix_color(k.accent, rgb(0x000000u32), 0.45), 0.1)
-        return bloodshot.mix_color(edge, bloodshot.mix_color(k.bg, rgb(0xFFFFFFu32), 0.45), ui.clamp01(near * (1.0 + 0.4 * punch)))
+    let black = rgb(0x000000u32)
+    if k.world == GLASS {
+        // Navy above, near black below, light falling in from the top.
+        let sky = bloodshot.mix_color(rgb(0x0E2470u32), rgb(0x030820u32), ui.clamp01(w * 1.15))
+        let top = std.f32.exp(-5.0 * (dx * dx * 0.7 + w * w * 1.3))
+        return bloodshot.mix_color(sky, rgb(0x3F6BF0u32), ui.clamp01(0.3 * top + (0.1 + 0.35 * punch) * near * near))
     }
-    let deep = bloodshot.mix_color(k.bg, rgb(0x000000u32), 0.5)
+    if k.world == PHOSPHOR { return bloodshot.mix_color(black, bloodshot.mix_color(black, k.accent, 0.035 + 0.05 * punch), near) }
+    if k.world == BOLD_FLAT { return bloodshot.mix_color(bloodshot.mix_color(k.bg, black, 0.22), bloodshot.mix_color(k.bg, rgb(0xFFC27Au32), 0.12), near) }
+    if k.world == PRINT { return bloodshot.mix_color(bloodshot.mix_color(k.bg, rgb(0xF08A00u32), 0.45), k.bg, near) }
+    if luma(k.bg) > 0.18 {
+        let edge = bloodshot.mix_color(k.bg, black, if k.paper { 0.12 } else { 0.07 })
+        return bloodshot.mix_color(edge, bloodshot.mix_color(k.bg, rgb(0xFFFFFFu32), if k.paper { 0.3 } else { 0.8 }), ui.clamp01(near * (1.0 + 0.4 * punch)))
+    }
+    let deep = bloodshot.mix_color(k.bg, black, 0.5)
     let g = near * near * (0.055 + 0.13 * punch)
     ui.Color { r: deep.r + k.accent.r * g, g: deep.g + k.accent.g * g * 1.25, b: deep.b + k.accent.b * g + 0.004 * near, a: 1.0 }
+}
+
+/// Dark app windows hanging at different depths, drifting past one another, under a slow diagonal sheen.
+priv fn Look.glass_room(k: Look, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, t: f32) {
+    let go = t / k.dur - 0.5
+    let seats: [[f32; 3]; 5] = [[-0.03, 0.1, 0.55], [0.8, 0.04, 0.8], [0.66, 0.78, 1.1], [0.04, 0.8, 0.9], [0.4, -0.12, 0.45]]
+    for i in 0..5 {
+        let z = seats[i][2]
+        let long = if k.tall { 230.0 } else { 270.0 }
+        let w = long * (0.65 + 0.4 * z)
+        let h = w * 0.68
+        let x = seats[i][0] * k.w - go * 150.0 * z
+        let y = seats[i][1] * k.h + go * 26.0 * z
+        k.pose(mut stage, v, t, bloodshot.gpu.LayerTransform { opacity: 0.62 })
+        k.tilt(mut stage, ui.Rect.new(x, y, w, h), 20.0 - 34.0 * seats[i][0] - 12.0 * go, 5.0)
+        // Further from the middle distance is softer.
+        stage.layer_effect(bloodshot.gpu.LayerEffect.gaussian_blur(3.0 + 14.0 * std.f32.abs(z - 0.75), .Transparent))
+        let _ = bloodshot.draw_panel(mut v, "app$i", ui.Rect.new(x, y, w, h), bloodshot.PanelSpec { radius: 14.0, fill: rgb(0x101A44u32), border: rgb(0x33509Eu32), border_w: 1.0, shadow_alpha: 0.4 })
+        let _ = bloodshot.draw_panel(mut v, "bar$i", ui.Rect.new(x + 16.0, y + 16.0, w * 0.36, 7.0), bloodshot.PanelSpec { radius: 3.5, fill: rgb(0x36529Cu32) })
+        for j in 0..3 {
+            let _ = bloodshot.draw_panel(mut v, "row$i-$j", ui.Rect.new(x + 16.0, y + 42.0 + 24.0 * j.to_f32(), (w - 32.0) * (0.92 - 0.2 * j.to_f32()), 13.0), bloodshot.PanelSpec { radius: 5.0, fill: rgb(0x1B2A62u32) })
+        }
+    }
+    k.pose(mut stage, v, t, bloodshot.gpu.LayerTransform {})
+    let sx = k.w * (0.2 + 0.7 * t / k.dur)
+    let clear = fade(rgb(0xBAD4FFu32), 0.0)
+    let shine = fade(rgb(0xBAD4FFu32), 0.05)
+    let lean = k.h * 0.5
+    stage.fill_quad_gradient([spot(sx - 130.0 + lean, 0.0), spot(sx + lean, 0.0), spot(sx - lean, k.h), spot(sx - 130.0 - lean, k.h)], [clear, shine, shine, clear])
+    stage.fill_quad_gradient([spot(sx + lean, 0.0), spot(sx + 40.0 + lean, 0.0), spot(sx + 40.0 - lean, k.h), spot(sx - lean, k.h)], [shine, clear, clear, shine])
+}
+
+/// Faint drafting lines that slide slowly, like a sheet on a light table.
+priv fn Look.studio_room(k: Look, mut stage: bloodshot.Stage, t: f32) {
+    let step: f32 = 60.0
+    let slip = step * t / k.dur
+    let ink = bloodshot.mix_color(k.bg, k.accent, 0.4)
+    let x = 0.0 - slip
+    while x < k.w { if x >= 0.0 { stage.fill_polygon([spot(x, 0.0), spot(x + 0.7, 0.0), spot(x + 0.7, k.h), spot(x, k.h)], ink, 0.2) }; x += step }
+    let y = 0.0 - slip * 0.5
+    while y < k.h { if y >= 0.0 { stage.fill_polygon([spot(0.0, y), spot(k.w, y), spot(k.w, y + 0.7), spot(0.0, y + 0.7)], ink, 0.2) }; y += step }
+}
+
+/// Printers' dots that swell towards two corners.
+priv fn Look.print_room(k: Look, mut stage: bloodshot.Stage, t: f32) {
+    let gap: f32 = 17.0
+    let ink = bloodshot.mix_color(k.bg, rgb(0xE85A00u32), 0.75)
+    let odd = false
+    let y: f32 = 0.0
+    while y < k.h + gap {
+        let x: f32 = if odd { gap / 2.0 } else { 0.0 }
+        while x < k.w + gap {
+            let d = std.f32.abs((x / k.w + y / k.h) - 1.0)
+            let q = gap * 0.62 * ui.clamp01(d - 0.28 + 0.03 * std.f32.sin(t * 1.2 + x * 0.01))
+            if q > 0.5 { stage.fill_polygon([spot(x - q, y), spot(x, y - q), spot(x + q, y), spot(x, y + q)], ink, 1.0) }
+            x += gap
+        }
+        y += gap * 0.866
+        odd = !odd
+    }
+}
+
+/// The lines of an old screen, with a bright band rolling down it. Only their brightness moves: a moving shape this
+/// quick would be drawn 16 times a frame for its blur, and take that much longer.
+priv fn Look.tube_room(k: Look, mut stage: bloodshot.Stage, t: f32) {
+    let band = (t / 2.6 - std.f32.floor(t / 2.6)) * (k.h + 240.0) - 120.0
+    let y: f32 = 0.0
+    while y < k.h {
+        let d = (y - band) / 60.0
+        let glow = fade(k.accent, 0.035 + 0.075 * std.f32.exp(0.0 - d * d))
+        stage.fill_quad_gradient([spot(0.0, y), spot(k.w, y), spot(k.w, y + 1.0), spot(0.0, y + 1.0)], [glow, glow, glow, glow])
+        y += 3.0
+    }
 }
 /// A sudden flare that dies away, from the moment `at`.
 pub fn flare(t: f32, at: f32) -> f32 { if t < at { 0.0 } else { std.f32.exp(-4.5 * (t - at)) } }
@@ -560,3 +664,16 @@ pub fn film<Rig>(k: Look, title: str, move rig: Rig, move geometry: bloodshot.Ge
         tl: seq.compile_timeline()?, audio: []
     }
 }
+
+// ---- 3D
+
+pub fn bind_rays(mut p: bloodshot.FilmParams) -> u32 fails { bloodshot.Error } {
+    let q = pick(mut p, "quality", "standard", ["draft", "standard", "high"], "Rays per dot: 16, 48 or 128. Time grows with it")?
+    if q == "draft" { 16u32 } else if q == "standard" { 48u32 } else { 128u32 }
+}
+
+pub fn v3(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+pub fn radians(deg: f32) -> f32 { deg * 0.01745329 }
+/// The room and its lights, tinted by the background colour.
+pub fn room(k: Look) -> bloodshot.Material3D { bloodshot.Material3D { albedo: v3(mix(0.03, k.bg.r, 0.8), mix(0.03, k.bg.g, 0.8), mix(0.03, k.bg.b, 0.8)), roughness: 0.55 } }
+pub fn sky(k: Look) -> bloodshot.V3 { if luma(k.bg) > 0.18 { v3(k.bg.r * 1.15, k.bg.g * 1.15, k.bg.b * 1.15) } else { v3(0.02 + k.bg.r, 0.022 + k.bg.g, 0.028 + k.bg.b) } }

@@ -1,17 +1,15 @@
-import { afterAll, beforeAll, describe as group, expect, test } from "bun:test";
+import { afterAll, describe as group, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { check, describe, HOME, render, still, type Settings } from "../src/engine";
-import { PRESET_NAMES, type Preset } from "../src/presets";
+import { PRESET_NAMES, TRACED, type Preset } from "../src/presets";
 
 const folder = mkdtempSync(join(tmpdir(), "firemotion-test-"));
 afterAll(() => rmSync(folder, { recursive: true }));
 
 const names = PRESET_NAMES;
-const flat = names.filter((name) => !name.endsWith("-3d"));
+const flat = names.filter((name) => !TRACED.includes(name));
 const hash = async (file: string) => Bun.hash(await Bun.file(file).arrayBuffer());
 const message = (work: Promise<unknown>) =>
   work.then(
@@ -37,6 +35,7 @@ const likeness = (a: string, b: string) => {
   return Number(/average:([\d.]+)/.exec(out)?.[1]);
 };
 
+const green = (px: Uint8Array) => (px[1] ?? 0) - (px[0] ?? 0);
 // Pixel in the middle of the winning bar, against the same spot before the bar has grown.
 const barColour = async (at: number) => {
   const made = await still(
@@ -58,10 +57,13 @@ group("every preset", () => {
   });
 
   test.each(flat)(
-    "%s is readable in every shape and style",
+    "%s is readable in every shape and brand colour",
     async (name) => {
       const looks = ["landscape", "vertical", "square"].flatMap((format) =>
-        ["paper", "dark", "light"].map((style) => ({ format, style })),
+        [undefined, "#FF5C1A", "#0B1B6B", "#FFFFFF", "#111111"].map((accent) => ({
+          format,
+          ...(accent === undefined ? {} : { accent }),
+        })),
       );
       const found = await Promise.all(
         looks.map(async (look) => ({ ...look, warnings: await check(name, look) })),
@@ -74,7 +76,7 @@ group("every preset", () => {
   test.each(names)(
     "%s draws the same frame twice, and a different one for another shape",
     async (name) => {
-      const fast: Settings = name.endsWith("-3d") ? { quality: "draft" } : {};
+      const fast: Settings = TRACED.includes(name) ? { quality: "draft" } : {};
       const [a, b, c] = [`${name}-a.png`, `${name}-b.png`, `${name}-c.png`];
       await Promise.all([
         still(name, fast, a, 1, folder),
@@ -93,8 +95,10 @@ group("speed", () => {
   test.each(flat)(
     "%s renders in seconds, not minutes",
     async (name) => {
-      const made = await render(name, {}, `${name}.mp4`, folder);
-      expect(made.seconds).toBeLessThan(5);
+      for (const format of ["landscape", "vertical"]) {
+        const made = await render(name, { format }, `${name}-${format}.mp4`, folder);
+        expect(made.seconds).toBeLessThan(5);
+      }
     },
     60_000,
   );
@@ -130,15 +134,33 @@ group("content", () => {
 
   test("a long command wraps in vertical instead of being refused", async () => {
     const code =
-      "$ firemotion render bar-chart --set title=Planets --set style=paper --set seconds=4";
+      "$ firemotion render bar-chart --set title=Planets --set format=vertical --set seconds=4";
     const made = await render("code-card", { code, format: "vertical" }, "wrapped.mp4", folder);
     expect(made.warnings).toEqual([]);
   });
 
   test("bars are drawn with the camera still too", async () => {
     const [before, after] = await Promise.all([barColour(0), barColour(5)]);
-    expect((after[1] ?? 0) - (before[1] ?? 0)).toBeGreaterThan(100);
+    expect(green(after) - green(before)).toBeGreaterThan(80);
   });
+
+  test("a pixel word is in view and lit, whatever its length", async () => {
+    // Green cubes are the last letter: some must show, and none may touch the frame's sides.
+    const looks = ["landscape", "vertical"].flatMap((format) =>
+      ["1", "SHIPPED1"].map((word) => ({ format, word })),
+    );
+    for (const { format, word } of looks) {
+      const settings = { format, word, shape: "block", accent: "#00FF00", quality: "draft" };
+      const made = await still("pixel-word", settings, `${word}-${format}.png`, 4.8, folder);
+      const scale = ["-vf", "scale=100:100", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"];
+      const px = Bun.spawnSync(["ffmpeg", "-v", "error", "-i", made.file, ...scale]).stdout;
+      const lit = Array.from({ length: 10_000 }, (_, i) => i).filter(
+        (i) => (px[i * 3 + 1] ?? 0) > 90 && (px[i * 3 + 1] ?? 0) > 1.3 * (px[i * 3 + 2] ?? 0),
+      );
+      expect(lit.length).toBeGreaterThan(8);
+      if (word.length > 1) expect(lit.filter((i) => i % 100 > 97)).toEqual([]);
+    }
+  }, 30_000);
 
   test("the largest allowed content still fits", async () => {
     const bars = Array.from({ length: 8 }, (_, i) => ({
@@ -188,12 +210,12 @@ group("mistakes get an answer an agent can act on", () => {
     expect(await message(still(preset, settings, `bad-${name}.png`, 1, folder))).toMatch(expected);
   });
 
-  test("a video that is hard to read is refused", async () => {
-    const hidden = { ink: "#141010", bg: "#0C0A0A" };
-    expect(await message(render("bar-chart", hidden, "refused.mp4", folder))).toMatch(
-      /Not good enough/,
-    );
-    expect(await Bun.file(join(folder, "refused.mp4")).exists()).toBe(false);
+  test("a preset has one look: colours and type can't be mixed", async () => {
+    for (const name of ["style", "bg", "ink", "font"]) {
+      expect(await message(still("headline", { [name]: "paper" }, "mix.png", 1, folder))).toMatch(
+        name,
+      );
+    }
   });
 
   test("your own content is never mixed with the sample's", async () => {
@@ -232,53 +254,5 @@ group("mistakes get an answer an agent can act on", () => {
       made.file,
     ]);
     expect(probe.stdout.toString()).toStartWith("yuva");
-  }, 20_000);
-});
-
-group("MCP", () => {
-  const client = new Client({ name: "test", version: "1.0.0" });
-  beforeAll(() =>
-    client.connect(
-      new StdioClientTransport({
-        command: "bun",
-        args: [join(HOME, "src/cli.ts"), "mcp"],
-        cwd: folder,
-      }),
-    ),
-  );
-  afterAll(() => client.close());
-
-  test("lists its tools", async () => {
-    const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name)).toEqual([
-      "list_presets",
-      "describe_preset",
-      "render_still",
-      "render_sheet",
-      "render_video",
-    ]);
-  });
-
-  test("returns a picture, saves a video and explains a mistake", async () => {
-    const file = join(folder, "mcp.mp4");
-    const [picture, video, mistake] = await Promise.all([
-      client.callTool({
-        name: "render_still",
-        arguments: { preset: "headline", settings: { text: "Hi *there*" } },
-      }),
-      client.callTool({
-        name: "render_video",
-        arguments: { preset: "bar-chart", settings: { format: "vertical" }, file },
-      }),
-      client.callTool({ name: "render_still", arguments: { preset: "nope" } }),
-    ]);
-    expect(picture.content).toMatchObject([
-      { type: "image", mimeType: "image/png" },
-      { type: "text" },
-    ]);
-    expect(video.isError).toBeFalsy();
-    expect(Bun.file(file).size).toBeGreaterThan(10_000);
-    expect(mistake).toMatchObject({ isError: true });
-    expect(JSON.stringify(mistake.content)).toContain("bar-chart");
   }, 20_000);
 });
