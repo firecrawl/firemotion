@@ -1,6 +1,6 @@
 ---
 name: firemotion
-description: Make a motion graphic (headline, number, bar chart, highlighted quote, annotated screenshot, typed command, pixel word, 3D logo) as an MP4 or see-through MOV, landscape, vertical or square. Use when a video needs a graphic, title, chart or cutaway.
+description: Make a motion graphic (headline, number, bar chart, highlighted quote, annotated screenshot, pixel word) as an MP4 or see-through MOV, landscape, vertical or square. Use when a video needs a graphic, title, chart or cutaway.
 ---
 
 # Firemotion
@@ -9,14 +9,13 @@ Use the MCP tools if they are connected, otherwise the CLI (`src/cli.ts help` in
 
 1. `list_presets`, then `describe_preset` for the one you want. Use only settings it lists.
 2. `render_sheet`: 12 moments in one picture. Judge the motion there, and `render_still` for detail.
-3. Change settings and look again. 2D costs 1 to 3 seconds, so try several.
+3. Change settings and look again. 2D costs 1 to 6 seconds, so try several.
 4. `render_video` once it is right.
 
 ## Choosing
 
 - A claim: `headline`. A claim with one number: `big-number`. Several numbers: `bar-chart`.
 - Someone else's words: `highlight`. Evidence you have a picture of: `annotate`.
-- A brand: `logo-3d` with its SVG.
 - See-through over footage: set `background` to false and save as `.mov` (2D only).
 
 ## Making it good

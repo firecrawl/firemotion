@@ -10,7 +10,7 @@ pub fn highlight_bind(mut p: bloodshot.FilmParams) -> HighlightSet fails { blood
         source: words(mut p, "source", "", 120, "Where it is from, printed at the top of the page")?
         dim: flag(mut p, "dim", true, "Fade the other words once highlighting starts")?
         tilt: amount(mut p, "tilt", -1.2, -6.0, 6.0, "How far the page is turned, in degrees")?
-        zoom: amount(mut p, "zoom", 1.07, 1.0, 1.4, "How much closer the camera gets")?
+        zoom: amount(mut p, "zoom", 1.8, 1.0, 2.5, "How close the camera gets while the marker runs")?
     }
 }
 
@@ -30,51 +30,85 @@ pub fn highlight_film(s: HighlightSet) -> bloodshot.Scene<Highlight> needs { std
     film(k, "Highlight", Highlight { k, text, source, marker: k.raw, dim: s.dim, tilt: s.tilt, zoom: s.zoom }, bloodshot.Geometry3D {}, [])?
 }
 
+/// Seconds the marker takes over a run: about 38 characters a second, quick, but the eye can follow it.
+priv fn need(b: Run) -> f32 { 0.12 + b.chars.to_f32() / 38.0 }
+/// Where the tip of the marker is, `t` seconds after it touches the page.
+priv fn tip(runs: Vec<Run>, t: f32) -> ui.canvas.Pt {
+    let left = std.f32.max(0.0, t)
+    for i in 0..runs.len() {
+        let b = runs[i].box
+        if left <= need(runs[i]) || i == runs.len() - 1 { return spot(b.x + b.w * ui.clamp01(left / need(runs[i])), b.y + b.h / 2.0) }
+        left -= need(runs[i])
+    }
+    spot(0.0, 0.0)
+}
+
 impl bloodshot.Painter for Highlight {
     fn draw(r: Highlight, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
-        let k = r.k
+        let k = Look { push: 0.0, ..r.k }
+        // The marks are redrawn 12 times a second, like cut paper. The camera glides.
         let t0 = k.clock(sample)
+        let g0 = bloodshot.secs(sample.t_ns)
         let runs = r.text.runs(0.0, 0.0, 0.0)
-        // About 38 characters a second: quick, but the eye can follow it.
         let long: f32 = 0.0
-        for b in runs { long += 0.12 + b.chars.to_f32() / 38.0 }
-        let t = t0 * k.pace(1.1 + long)
+        for b in runs { long += need(b) }
+        let start: f32 = 1.05
+        let pace = k.pace(start + long + 1.0)
+        let t = t0 * pace
+        let g = g0 * pace
         let safe = k.safe()
         let pad: f32 = if k.tall || k.square { 30.0 } else { 56.0 }
         let head = if r.source.count() > 0 { r.source.h() + 18.0 } else { 0.0 }
-        let w = r.text.w + 2.0 * pad
-        let page_w = std.f32.max(w, std.f32.min(safe.w, 420.0))
+        let page_w = std.f32.max(r.text.w + 2.0 * pad, std.f32.min(safe.w, 420.0))
         let h = r.text.h() + head + 2.0 * pad * 0.85
         let x = (k.w - page_w) / 2.0
         let y = safe.y + (safe.h - h) / 2.0
         let tx = x + (page_w - r.text.w) / 2.0
         let ty = y + pad * 0.85 + head
-        let come = arrive(t, 0.0, 0.8)
-        let lens = 1.0 + (r.zoom - 1.0) * ease_move(t0 / (k.dur * 0.9))
-        let at = bloodshot.gpu.LayerTransform { sx: lens, sy: lens, anchor_x: k.w / 2.0, anchor_y: y + h / 2.0, ty: (1.0 - come) * k.h * 0.16, rotate_deg: r.tilt - (1.0 - come) * 5.0, opacity: ui.clamp01(come * 2.0) }
-        let start: f32 = 0.9
+        let come = arrive(g, 0.0, 0.7)
+        let out = start + long + 0.15
+        let whole = Shot { x: k.w / 2.0, y: k.h / 2.0 - (1.0 - come) * k.h * 0.2, zoom: 1.0 + 0.8 * r.k.push * ui.clamp01(g0 / k.dur), lean: r.tilt - (1.0 - come) * 5.0 }
+        let near = if r.k.push == 0.0 { 1.0 } else { 1.0 + (r.zoom - 1.0) * (if k.tall || k.square { 0.55 } else { 1.0 }) }
+        let shot = whole
+        if near > 1.0 {
+            // Follows the marker, smoothed over most of a second so its jump to the next line is one easy move.
+            let mx: f32 = 0.0
+            let my: f32 = 0.0
+            for i in 0..13 {
+                let p = tip(runs, g - start + 0.065 * (i.to_f32() - 6.0))
+                mx += p.x / 13.0
+                my += p.y / 13.0
+            }
+            let half = k.w / 2.0 / near
+            let slack = r.text.w - 2.0 * half + 16.0
+            let cx = if slack <= 0.0 { r.text.w / 2.0 } else { std.f32.max(half - 8.0, std.f32.min(r.text.w - half + 8.0, mx)) }
+            let follow = Shot { x: tx + cx, y: ty + my, zoom: near, lean: r.tilt * 0.4 + 1.2 * ui.clamp01((g - start) / long) }
+            shot = whole.to(follow, (g - start + 0.45) / 0.55).to(whole, (g - out) / 0.75)
+        }
+        let most = near * 1.02
         let dimmed = if r.dim { ui.clamp01((t - start) / 0.5) } else { 0.0 }
         let word = on_color(k.card)
+        let seen = ui.clamp01(come * 2.0)
         v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-            k.ground(mut stage, mut v, t0, 0.42, 0.34, 0.5 * ui.clamp01((t - start) / long))
-            k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform { rotate_deg: at.rotate_deg + 2.6, ..at })
-            let sheet = bloodshot.PanelSpec { fill: bloodshot.mix_color(k.card, k.bg, 0.45), shadow_alpha: 0.12 }
-            let _ = bloodshot.draw_panel(mut v, "under", ui.Rect.new(x + 5.0, y + 4.0, page_w, h), sheet)
-            k.pose(mut stage, v, t0, at)
-            let _ = bloodshot.draw_panel(mut v, "page", ui.Rect.new(x, y, page_w, h), bloodshot.PanelSpec { fill: k.card, shadow_alpha: 0.45 })
-            k.pose(mut stage, v, t0, at)
+            k.ground(mut stage, mut v, t0, shot, 0.42, 0.34, 0.5 * ui.clamp01((t - start) / long))
+            // The sheet under the page lies at an angle of its own, about the page's middle.
+            let c = k.held(shot, k.w / 2.0, y + h / 2.0)
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: k.presence(t0) * seen, rotate_deg: shot.lean + 2.6, anchor_x: c.x, anchor_y: c.y })
+            panel(mut v, "under", ui.Rect.new(c.x + (5.0 - page_w / 2.0) * shot.zoom, c.y + (4.0 - h / 2.0) * shot.zoom, page_w * shot.zoom, h * shot.zoom), bloodshot.PanelSpec { fill: bloodshot.mix_color(k.card, k.bg, 0.45), shadow_alpha: 0.12 })
+            k.scene(mut stage, v, t0, shot, seen)
+            panel(mut v, "page", k.box(shot, ui.Rect.new(x, y, page_w, h)), bloodshot.PanelSpec { fill: k.card, shadow_alpha: 0.45 })
+            // The page again, without slivers at the edges of the picture.
+            k.scene(mut stage, v, t0, Shot { lean: 0.0, ..shot }, seen)
+            k.slab(mut stage, shot, ui.Rect.new(x, y, page_w, h), 0.0, k.card)
             let from = start
             for i in 0..runs.len() {
                 let b = runs[i].box
-                let need = 0.12 + runs[i].chars.to_f32() / 38.0
-                let seed = i.to_u32() * 17u32 + (if k.stepped { boil(t0) } else { 0u32 })
                 let s = r.text.size
-                swipe(mut stage, ui.Rect.new(tx + b.x - s * 0.12, ty + b.y + s * 0.18, b.w + s * 0.24, s * 1.1), (t - from) / need, s * 0.035, r.marker, seed)
-                from += need
+                swipe(mut stage, k.box(shot, ui.Rect.new(tx + b.x - s * 0.12, ty + b.y + s * 0.18, b.w + s * 0.24, s * 1.1)), (t - from) / need(runs[i]), s * 0.035 * shot.zoom, r.marker, i.to_u32() * 17u32 + boil(t0), shot.lean, spot(k.w / 2.0, k.h / 2.0))
+                from += need(runs[i])
             }
-            k.pose(mut stage, v, t0, at)
-            r.source.draw(mut v, mut stage, "source", Setting { x: tx, y: y + pad * 0.85, ink: hush(word, k.card), mark: word, t: 9.0 })
-            r.text.draw(mut v, mut stage, "text", Setting { x: tx, y: ty, ink: bloodshot.mix_color(word, k.card, (if luma(k.card) > 0.18 { 0.34 } else { 0.7 }) * dimmed), mark: if dimmed > 0.0 || !r.dim { marked_ink(word, r.marker, (t - start) / long) } else { word }, t: 9.0 })
+            r.source.through(mut v, mut stage, "source", Setting { x: tx, y: y + pad * 0.85, ink: hush(word, k.card), mark: word, t: 9.0 }, k, t0, shot, most, seen)
+            r.text.through(mut v, mut stage, "text", Setting { x: tx, y: ty, ink: bloodshot.mix_color(word, k.card, (if luma(k.card) > 0.18 { 0.34 } else { 0.7 }) * dimmed), mark: if dimmed > 0.0 || !r.dim { marked_ink(word, r.marker, (t - start) / long) } else { word }, t: 9.0 }, k, t0, shot, most, seen)
         }
     }
 }

@@ -53,13 +53,11 @@ Ideas, rules and timings only. No code was copied: they are written for HTML, Re
 
 | Preset | Starts from | Research applied |
 |---|---|---|
-| `bar-chart` | Beacon `bars2d` and `planets` | Bars start at zero, one accent bar, exact values at the end |
+| `bar-chart` | Beacon `bars2d` and `planets` | Bars start at zero, one accent bar, exact values at the end, the camera climbs with the winner |
 | `pixel-word` | Beacon `pixels` | Any word, not only FAST |
-| `logo-3d` | The flame test | Slow camera move |
 | `headline` | New | Camera moves with a reason, one emphasised phrase, one big hit |
-| `big-number` | New; rolling digits is also an idea in Alloy | Count length set by number of digits, long hold |
-| `highlight` | New | Vox document and highlighter |
-| `annotate` | New | Vox pen marks and label |
-| `code-card` | New; natural typing is also an idea in Alloy | Commands type, output appears at once |
+| `big-number` | New; rolling digits is also an idea in Alloy | Count length set by number of digits, a close track then one flight back, long hold |
+| `highlight` | New | Vox document and highlighter, the camera follows the marker |
+| `annotate` | New | Vox pen marks and label, the whole picture before the push |
 
 No Alloy code or artwork is included, because who owns this product is still an open question.

@@ -4,8 +4,7 @@ namespace bloodshot.firemotion
 pub struct AnnotateSet { look: Look, image: str, x: f32, y: f32, w: f32, h: f32, mark: str, label: str, zoom: f32 }
 
 pub fn annotate_bind(mut p: bloodshot.FilmParams) -> AnnotateSet fails { bloodshot.Error } {
-    // It has a camera move of its own.
-    let look = Look { push: 0.0, ..bind_look(mut p, Defaults { seconds: 5.0, world: PRINT })? }
+    let look = bind_look(mut p, Defaults { seconds: 5.0, world: PRINT })?
     AnnotateSet {
         look
         image: words(mut p, "image", "", 1024, "Path to a PNG or JPEG. Empty uses the sample")?
@@ -15,7 +14,7 @@ pub fn annotate_bind(mut p: bloodshot.FilmParams) -> AnnotateSet fails { bloodsh
         h: amount(mut p, "h", 68.0, 1.0, 100.0, "Height of the spot, percent")?
         mark: pick(mut p, "mark", "circle", ["circle", "box", "underline", "arrow"], "What the pen draws")?
         label: words(mut p, "label", "The biggest one", 80, "Name for the spot. Empty for none")?
-        zoom: amount(mut p, "zoom", 1.1, 1.0, 3.0, "How much closer the camera gets")?
+        zoom: amount(mut p, "zoom", 1.8, 1.0, 4.0, "How close the camera gets to the spot. It stops where the mark would leave the picture")?
     }
 }
 
@@ -43,9 +42,13 @@ priv fn at(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
 
 impl bloodshot.Painter for Annotate {
     fn draw(r: Annotate, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
-        let k = r.k
+        let k = Look { push: 0.0, ..r.k }
+        // The pen is redrawn 12 times a second, like cut paper. The camera glides.
         let t0 = k.clock(sample)
-        let t = t0 * k.pace(2.2)
+        let g0 = bloodshot.secs(sample.t_ns)
+        let pace = k.pace(2.4)
+        let t = t0 * pace
+        let g = g0 * pace
         let area = if k.tall { ui.Rect.new(24.0, 130.0, k.w - 48.0, 600.0) } else { ui.Rect.new(48.0, 32.0, k.w - 96.0, k.h - 64.0) }
         let w = std.f32.min(area.w, area.h * r.a)
         let h = w / r.a
@@ -54,25 +57,33 @@ impl bloodshot.Painter for Annotate {
         // The camera closes in on the spot, but never so far that the mark leaves the frame.
         let sx = x + (r.spot.x + r.spot.w / 2.0) * w
         let sy = y + (r.spot.y + r.spot.h / 2.0) * h
-        let most = std.f32.max(1.0, std.f32.min(r.zoom, std.f32.min((k.w - 80.0) / (r.spot.w * w), (k.h - 80.0) / (r.spot.h * h))))
-        let u = ease_move((t - 0.2) / 1.1)
-        let z = 1.0 + (most - 1.0) * u + 0.02 * t0 / k.dur
-        let drift = ui.clamp01((most - 1.0) * 1.2) * u
+        let most = std.f32.max(1.0, std.f32.min(if r.k.push > 0.0 { r.zoom } else { 1.0 }, std.f32.min((k.w - 120.0) / (r.spot.w * w), (k.h - 130.0) / (r.spot.h * h))))
+        // The whole picture first, long enough to know what it is, then one fast push.
+        let rest = Shot { x: 0.0, y: 0.0, zoom: 1.0 }
+        let shot = rest.to(Shot { x: 1.0, zoom: most, ..rest }, (g - 0.75) / 0.5)
+        let u = shot.x
+        let z = shot.zoom * (1.0 + 0.4 * r.k.push * g0 / k.dur)
+        let drift = ui.clamp01((most - 1.0) * 2.5) * u
         let middle = if k.tall { 430.0 } else { k.h / 2.0 }
         let gx = hold(mix(sx, k.w / 2.0, drift), (r.spot.x + r.spot.w / 2.0) * w * z, w * z, 0.0, k.w)
         let gy = hold(mix(sy, middle, drift), (r.spot.y + r.spot.h / 2.0) * h * z, h * z, if k.tall { 100.0 } else { 0.0 }, if k.tall { 760.0 } else { k.h })
-        let come = arrive(t, 0.0, 0.5)
+        let come = arrive(g, 0.0, 0.5)
+        // The picture is drawn at its size on screen, so it is as sharp up close as its file.
+        let px = gx + (x - sx) * z
+        let py = gy + (y - sy) * z
+        let pw = w * z
+        let ph = h * z
         v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-            k.ground(mut stage, mut v, t0, 0.5, 0.5, 0.6 * flare(t, 1.6))
-            k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform { sx: z, sy: z, anchor_x: sx, anchor_y: sy, tx: gx - sx, ty: gy - sy, opacity: ui.clamp01(come * 1.6) })
-            let _ = bloodshot.draw_panel(mut v, "frame", ui.Rect.new(x - 6.0, y - 6.0, w + 12.0, h + 12.0), bloodshot.PanelSpec { fill: rgb(0xFFFFFFu32), shadow_alpha: 0.3 })
-            stage.image(1u32, ui.Rect.new(x, y, w, h), 1.0)
+            k.ground(mut stage, mut v, t0, shot, 0.5, 0.5, 0.6 * flare(t, 1.85))
+            k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform { ty: (1.0 - come) * 30.0, opacity: ui.clamp01(come * 1.6) })
+            panel(mut v, "frame", ui.Rect.new(px - 6.0 * z, py - 6.0 * z, pw + 12.0 * z, ph + 12.0 * z), bloodshot.PanelSpec { fill: rgb(0xFFFFFFu32), shadow_alpha: 0.3 })
+            stage.image(1u32, ui.Rect.new(px, py, pw, ph), 1.0)
             // The rest of the picture falls into shadow, so the eye goes to the spot.
-            let shade = 0.42 * ease_move((t - 1.0) / 0.6)
+            let shade = 0.42 * ease_move((g - 1.05) / 0.5)
             if shade > 0.0 {
-                k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform { sx: z, sy: z, anchor_x: sx, anchor_y: sy, tx: gx - sx, ty: gy - sy })
-                let ex = r.spot.w * w * 0.62 + 12.0
-                let ey = r.spot.h * h * 0.55 + 12.0
+                k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform {})
+                let ex = (r.spot.w * w * 0.62 + 12.0) * z
+                let ey = (r.spot.h * h * 0.55 + 12.0) * z
                 for i in 0..48 {
                     let a0 = 6.2831853 * i.to_f32() / 48.0
                     let a1 = 6.2831853 * (i + 1).to_f32() / 48.0
@@ -82,8 +93,8 @@ impl bloodshot.Painter for Annotate {
                         let c0 = fade(rgb(0x000000u32), if band == 0 { 0.0 } else { shade })
                         let c1 = fade(rgb(0x000000u32), shade)
                         stage.fill_quad_gradient([
-                            inside(x, y, w, h, sx + ex * r0 * std.f32.cos(a0), sy + ey * r0 * std.f32.sin(a0)), inside(x, y, w, h, sx + ex * r1 * std.f32.cos(a0), sy + ey * r1 * std.f32.sin(a0))
-                            inside(x, y, w, h, sx + ex * r1 * std.f32.cos(a1), sy + ey * r1 * std.f32.sin(a1)), inside(x, y, w, h, sx + ex * r0 * std.f32.cos(a1), sy + ey * r0 * std.f32.sin(a1))
+                            inside(px, py, pw, ph, gx + ex * r0 * std.f32.cos(a0), gy + ey * r0 * std.f32.sin(a0)), inside(px, py, pw, ph, gx + ex * r1 * std.f32.cos(a0), gy + ey * r1 * std.f32.sin(a0))
+                            inside(px, py, pw, ph, gx + ex * r1 * std.f32.cos(a1), gy + ey * r1 * std.f32.sin(a1)), inside(px, py, pw, ph, gx + ex * r0 * std.f32.cos(a1), gy + ey * r0 * std.f32.sin(a1))
                         ], [c0, c1, c1, c0])
                     }
                 }
@@ -94,7 +105,7 @@ impl bloodshot.Painter for Annotate {
             let bh = r.spot.h * h * z
             let b = ui.Rect.new(gx - bw / 2.0, gy - bh / 2.0, bw, bh)
             let seed = 3u32 + (if k.stepped { boil(t0) } else { 0u32 })
-            let q = ease_move((t - 1.15) / 0.55)
+            let q = ease_move((t - 1.3) / 0.55)
             let pts: Vec<ui.canvas.Pt> = []
             let edge = b
             if r.mark == "circle" {
@@ -125,11 +136,11 @@ impl bloodshot.Painter for Annotate {
                     pts.push(at(mix(tail.x, tip.x, f), mix(tail.y, tip.y, f * (2.0 - f)) + 0.9 * jitter(seed, i)))
                 }
                 edge = ui.Rect.new(tail.x - 10.0, b.y, 20.0, tail.y - b.y)
-                let hq = ease_move((t - 1.6) / 0.2)
+                let hq = ease_move((t - 1.8) / 0.2)
                 pen(mut stage, [at(tip.x + side * 20.0, tip.y - 15.0), at(tip.x + side * 9.0, tip.y - 6.0), tip, at(tip.x + side * 12.0, tip.y + 9.0), at(tip.x + side * 22.0, tip.y + 19.0)], hq, 5.5, r.pen, seed)
             }
             pen(mut stage, pts, q, 5.5, r.pen, seed)
-            if r.label.count() > 0 && t > 1.6 {
+            if r.label.count() > 0 && t > 1.85 {
                 let lw = r.label.w + 28.0
                 let lh = r.label.h() + 14.0
                 let lx = std.f32.max(20.0, std.f32.min(k.w - lw - 20.0, edge.x + edge.w / 2.0 - lw / 2.0))
@@ -137,17 +148,18 @@ impl bloodshot.Painter for Annotate {
                 let low = edge.y + edge.h + 16.0
                 let high = edge.y - lh - 16.0
                 let bottom = if k.tall { 760.0 } else { k.h - 16.0 }
-                let ly = if low + lh <= bottom { low } else if high >= 16.0 { high } else { std.f32.max(16.0, std.f32.min(bottom - lh, gy - lh / 2.0)) }
+                let ly = if low + lh <= bottom { low } else if high >= 16.0 { high } else { std.f32.max(16.0, std.f32.min(bottom - lh, edge.y + 8.0)) }
                 if low + lh > bottom && high < 16.0 {
                     let left = edge.x - lw - 18.0
                     let right = edge.x + edge.w + 18.0
                     lx = if left >= 16.0 { left } else if right + lw <= k.w - 16.0 { right } else { lx }
                 }
-                let pop = if k.stepped { 1.0 } else { arrive(t, 1.6, 0.35) }
+                let pop = if k.stepped { 1.0 } else { arrive(t, 1.85, 0.35) }
                 k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform { sx: 0.9 + 0.1 * pop, sy: 0.9 + 0.1 * pop, anchor_x: lx + lw / 2.0, anchor_y: ly + lh / 2.0, opacity: ui.clamp01(pop * 2.0) })
                 swipe(mut stage, ui.Rect.new(lx, ly, lw, lh), 1.0, if k.paper { 1.5 } else { 0.0 }, r.pen, seed)
-                k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform { opacity: ui.clamp01(pop * 2.0) })
-                r.label.draw(mut v, mut stage, "label", Setting { x: lx + 14.0, y: ly + 7.0, align: 0.5, ink: on_color(r.pen), mark: on_color(r.pen), t: 99.0 })
+                // The layer moves, not the text on it, which would shimmer.
+                k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform { tx: lx - 20.0, ty: ly - 20.0, opacity: ui.clamp01(pop * 2.0) })
+                r.label.draw(mut v, mut stage, "label", Setting { x: 34.0, y: 27.0, align: 0.5, ink: on_color(r.pen), mark: on_color(r.pen), t: 99.0 })
             }
         }
     }

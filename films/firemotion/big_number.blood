@@ -28,7 +28,7 @@ pub fn big_number_film(s: BigNumberSet) -> bloodshot.Scene<BigNumber> needs { st
     let scaled: f64 = if f.value < 0.0 { 0.0 - f.value } else { f.value }
     for _i in 0..f.places { scaled *= 10.0 }
     let long = 0.8 + 0.14 * std.f32.min(count.to_f32(), 7.0)
-    let pace = k.pace(0.3 + long)
+    let pace = k.pace(0.9 + long)
     let start = 0.2 / pace
     let end = (0.2 + long) / pace
     let reel = bloodshot.Odometer {
@@ -48,7 +48,6 @@ pub fn big_number_film(s: BigNumberSet) -> bloodshot.Scene<BigNumber> needs { st
     let unit = fit("value", if below { f.post.trim() } else { "" }, Fit { face: k.head, w: safe.w, h: 150.0, size: 116.0, least: 20.0, lines: 1 })?
     let label = fit("label", s.label, Fit { face: BOLD, w: safe.w, h: safe.h * 0.28, size: if k.tall { 60.0 } else { 40.0 }, least: 18.0, lead: 1.2, lines: 3 })?
     let note = fit("note", s.note, Fit { face: BOOK, w: safe.w, h: 44.0, size: 17.0, least: 13.0, lines: 2 })?
-    // The odometer blurs its own digits. Camera blur on top costs ten times the render and shows nothing more.
     film(k, "Big number", BigNumber { k, w: reel.width_pt(digits), digits, reel, unit, label, note, start, end }, bloodshot.Geometry3D {}, [], false)?
 }
 
@@ -65,9 +64,22 @@ priv fn shaped(k: Look, f: Figure, size: f32, suffix: bool) -> bloodshot.Tabular
     }
 }
 
+/// Close on the digits, along them as they lock from left to right, then back the moment the last one does.
+priv fn BigNumber.view(r: BigNumber, t: f32, t0: f32, mid: f32) -> Shot {
+    let k = r.k
+    let land = r.end + 0.12
+    let whole = Shot { x: k.w / 2.0, y: k.h / 2.0, zoom: 1.0 + 0.8 * k.push * ui.clamp01((t0 - land) / k.dur) }
+    if k.push == 0.0 { return whole }
+    let near = std.f32.max(1.12, std.f32.min(if k.tall { 2.1 } else { 2.4 }, k.h * (if k.tall { 0.3 } else { 0.52 }) / r.digits.line.cap_pt))
+    let edge = std.f32.max(0.0, r.w / 2.0 - k.w * 0.42 / near)
+    let go = ease_move((t - r.start) / (r.end - r.start))
+    let close = Shot { x: k.w / 2.0 + mix(0.0 - edge, edge, go), y: mid, zoom: near * (1.0 + 0.08 * go), lean: mix(-3.0, 2.0, go) }
+    close.to(whole, (t - r.end + 0.3) / 0.6).knocked(t, land, 0.8)
+}
+
 impl bloodshot.Painter for BigNumber {
     fn draw(r: BigNumber, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
-        let k = r.k
+        let k = Look { push: 0.0, ..r.k }
         let t0 = k.clock(sample)
         let t = t0
         let safe = k.safe()
@@ -75,25 +87,32 @@ impl bloodshot.Painter for BigNumber {
         let note = if r.note.count() > 0 { r.note.h() + 14.0 } else { 0.0 }
         let top = safe.y + (safe.h - cap - r.unit.h() - 34.0 - r.label.h() - note) / 2.0
         let seen = arrive(t, 0.0, 0.35)
-        // One small swell as the last digit lands.
-        let since = ui.clamp01((t - r.end) / 0.3)
-        let swell = 1.0 + 0.06 * std.f32.sin(since * 3.1415927)
+        let mid = top + cap / 2.0
+        let moving = r.k.push > 0.0
+        let land = r.end + 0.12
+        let shot = r.view(t, t0, mid)
         v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-            k.ground(mut stage, mut v, t0, 0.5, (top + cap / 2.0) / k.h, flare(t, r.end))
+            k.ground(mut stage, mut v, t0, shot, 0.5, mid / k.h, flare(t, land))
             // The number hangs in the room and comes round to face the viewer.
-            let hang = ui.Rect.new((k.w - r.w) / 2.0, top, r.w, cap)
-            let yaw = if k.push == 0.0 { 0.0 } else { mix(if k.tall { 15.0 } else { 21.0 }, -6.0, ease_move(t0 / k.dur)) }
-            k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform {})
+            let hang = k.box(shot, ui.Rect.new((k.w - r.w) / 2.0, top, r.w, cap))
+            let yaw = if moving { mix(if k.tall { 15.0 } else { 21.0 }, -6.0, ease_move(t0 / k.dur)) } else { 0.0 }
+            k.scene(mut stage, v, t0, shot)
+            k.strike(mut stage, t - land, hang.x + hang.w / 2.0, hang.y + hang.h / 2.0, hang.w * 0.5, hang.h * 0.7, 5u32)
+            // The spinning digits blur themselves. Leaving the flight to the engine as well would redraw every one of them
+            // 16 times a frame, so it is one streak, as long as the middle of the number travels while the shutter is open.
+            k.scene(mut stage, v, t0, shot)
             k.tilt(mut stage, hang, yaw, 0.0)
-            k.strike(mut stage, t - r.end, k.w / 2.0, top + cap / 2.0, r.w * 0.5, cap * 0.7, 5u32)
-            k.pose(mut stage, v, t, bloodshot.gpu.LayerTransform { sx: swell, sy: swell, anchor_x: k.w / 2.0, anchor_y: top + cap / 2.0 })
-            k.tilt(mut stage, hang, yaw, 0.0)
+            let gap = 0.5 / k.fps.to_f32()
+            let a = k.held(r.view(t - gap / 2.0, t0, mid), k.w / 2.0, mid)
+            let b = k.held(r.view(t + gap / 2.0, t0, mid), k.w / 2.0, mid)
+            stage.layer_effect(bloodshot.gpu.LayerEffect.directional_blur(bloodshot.gpu.DirectionalBlur.from_velocity((b.x - a.x) * 2.0 / gap, (b.y - a.y) * 2.0 / gap, gap)))
             r.reel.draw(mut stage, v, r.digits, bloodshot.OdometerOptions {
-                at: bloodshot.DisplaySpot { x: k.w / 2.0, y: top + cap, align: 0.5, ink: k.ink, alpha: seen }, t_s: t, rim_ink: k.bg
+                at: bloodshot.DisplaySpot { x: hang.x + hang.w / 2.0, y: hang.bottom(), align: 0.5, scale: shot.zoom, ink: k.ink, alpha: seen }, t_s: t, rim_ink: k.bg
             })
-            k.pose(mut stage, v, t, bloodshot.gpu.LayerTransform {})
-            k.tilt(mut stage, hang, yaw, 0.0)
-            let after = r.end - 0.3
+            // The words come once the camera is back, so a plain layer is sharp enough.
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: k.presence(t0), sx: shot.zoom, sy: shot.zoom, anchor_x: shot.x, anchor_y: shot.y, tx: k.w / 2.0 - shot.x, ty: k.h / 2.0 - shot.y })
+            k.tilt(mut stage, ui.Rect.new((k.w - r.w) / 2.0, top, r.w, cap), yaw, 0.0)
+            let after = land + 0.05
             r.unit.draw(mut v, mut stage, "unit", Setting { x: (k.w - r.unit.w) / 2.0, y: top + cap + 14.0, align: 0.5, ink: k.accent, mark: k.accent, t, at: after, stepped: k.stepped })
             r.label.draw(mut v, mut stage, "label", Setting { x: (k.w - r.label.w) / 2.0, y: top + cap + r.unit.h() + 34.0, align: 0.5, ink: k.ink, mark: k.accent, t, at: after, each: 0.05, stepped: k.stepped })
             r.note.draw(mut v, mut stage, "note", Setting { x: (k.w - r.note.w) / 2.0, y: top + cap + r.unit.h() + 48.0 + r.label.h(), align: 0.5, ink: k.soft, mark: k.ink, t, at: after + 0.4, stepped: k.stepped })

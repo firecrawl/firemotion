@@ -137,7 +137,7 @@ impl bloodshot.Painter for Headline {
         // The lines close up as the camera pulls back.
         let shut = ease_move((t - r.lock) / (PULL * 0.68))
         v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-            k.ground(mut stage, mut v, t0, if r.align > 0.0 { 0.5 } else { 0.36 }, 0.5, hit)
+            k.ground(mut stage, mut v, t0, shot, if r.align > 0.0 { 0.5 } else { 0.36 }, 0.5, hit)
             if k.backdrop { k.embers(mut stage, shot, t0) }
             let turned = bloodshot.gpu.LayerTransform { opacity: k.presence(t0), rotate_deg: shot.lean, anchor_x: k.w / 2.0, anchor_y: k.h / 2.0 }
             let runs = r.text.runs(x, y, r.align)

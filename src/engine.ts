@@ -142,10 +142,11 @@ export async function check(
   if (!out.startsWith("{"))
     throw new UserError(code === 0 ? "the check returned nothing" : reason(err, out));
   const { frames, findings } = Lint.parse(JSON.parse(out));
-  const dims = preset === "highlight" && !isOff(settings.dim);
+  // Dimmed words in `highlight` stay faint. Over someone's footage there is no knowing what is behind.
+  const faint = (preset === "highlight" && !isOff(settings.dim)) || isOff(settings.background);
   const found = Object.entries(CHECKS).flatMap(([key, message]) => {
-    // Text passes through low contrast while it fades in; dimmed words in `highlight` stay there.
-    const allowed = key === "contrast" ? (dims ? Infinity : frames / 4) : 0;
+    // Text passes through low contrast while it fades in.
+    const allowed = key === "contrast" ? (faint ? Infinity : frames / 4) : 0;
     return (findings[key] ?? 0) > allowed ? [message] : [];
   });
   return [...new Set(found), ...leftovers(preset, settings)];

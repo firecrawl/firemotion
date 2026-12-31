@@ -15,7 +15,7 @@ pub fn bar_chart_bind(mut p: bloodshot.FilmParams) -> BarChartSet fails { bloods
 }
 
 pub struct BarChart {
-    priv k: Look, priv title: Block, priv note: Block, priv bars: Vec<Item>, priv hot: Vec<bool>, priv top: f64
+    priv k: Look, priv title: Block, priv note: Block, priv bars: Vec<Item>, priv hot: Vec<bool>, priv win: u64, priv top: f64
     priv rows: bool, priv size: f32, priv label_w: f32, priv value_w: f32, priv label_ws: Vec<f32>, priv value_ws: Vec<f32>
 }
 
@@ -39,9 +39,10 @@ pub fn bar_chart_film(s: BarChartSet) -> bloodshot.Scene<BarChart> needs { std.s
     }
     let hot: Vec<bool> = []
     let found = false
+    let chosen: u64 = 0
     for i in 0..bars.len() {
         let h = s.highlight == "all" || (s.highlight == "" && i == best) || (s.highlight != "" && bars[i].label == s.highlight)
-        if h { found = true }
+        if h { found = true; chosen = i }
         hot.push(h)
     }
     if !found { fail bad("highlight: no bar is called \"${s.highlight}\"") }
@@ -65,75 +66,107 @@ pub fn bar_chart_film(s: BarChartSet) -> bloodshot.Scene<BarChart> needs { std.s
     for b in bars { value_ws.push(bloodshot.exact_advance(b.fig.raw, size, BOLD)) }
     let label_w = widest(bars, size, false)
     let value_w = widest(bars, size, true)
-    film(k, "Bar chart", BarChart { k, title, note, bars, hot, top: if top > 0.0 { top } else { 1.0 }, rows, size, label_w, value_w, label_ws, value_ws }, bloodshot.Geometry3D {}, [])?
+    film(k, "Bar chart", BarChart { k, title, note, bars, hot, win: if s.highlight == "" || s.highlight == "all" { best } else { chosen }, top: if top > 0.0 { top } else { 1.0 }, rows, size, label_w, value_w, label_ws, value_ws }, bloodshot.Geometry3D {}, [])?
 }
+
+/// One bar at a moment: how grown it is, and where it is.
+@derive(Copy)
+priv struct Grown { at: f32, g: f32, box: ui.Rect, slot: ui.Rect }
+const TITLE: f32 = 0.95
+const RISE: f32 = 1.3
+
+/// When the winner starts. It goes last, so everything else is there to beat.
+priv fn BarChart.go(r: BarChart) -> f32 { (if r.k.push > 0.0 { TITLE + 0.2 } else { 0.5 }) + 0.05 * r.bars.len().to_f32() + 0.15 }
+priv fn BarChart.grown(r: BarChart, i: u64, t: f32, top: f32, floor: f32) -> Grown {
+    let n = r.bars.len().to_f32()
+    let safe = r.k.safe()
+    let at = if i == r.win { r.go() } else { r.go() - 0.15 - 0.05 * (n - i.to_f32()) }
+    let g = arrive(t, at, RISE)
+    let share = (r.bars[i].fig.value / r.top).to_f32() * g
+    if r.rows {
+        let slot = (floor - top) / n
+        let y = top + slot * i.to_f32()
+        let thick = std.f32.min(slot * 0.66, 84.0)
+        let w = std.f32.max(2.0, (safe.w - r.label_w - r.value_w - 26.0) * share)
+        Grown { at, g, box: ui.Rect.new(safe.x + r.label_w + 14.0, y + (slot - thick) / 2.0, w, thick), slot: ui.Rect.new(safe.x, y, safe.w, slot) }
+    } else {
+        let slot = safe.w / n
+        let x = safe.x + slot * i.to_f32()
+        let thick = std.f32.min(slot * 0.66, 110.0)
+        let h = std.f32.max(2.0, (floor - top - r.size * 1.5) * share)
+        Grown { at, g, box: ui.Rect.new(x + (slot - thick) / 2.0, floor - h, thick, h), slot: ui.Rect.new(x, top, slot, floor - top) }
+    }
+}
+/// Keeps `want` where a view `half` wide shows no more than `spare` beyond the picture's edge.
+priv fn within(want: f32, half: f32, all: f32, spare: f32) -> f32 { std.f32.max(half - spare, std.f32.min(all - half + spare, want)) }
 
 impl bloodshot.Painter for BarChart {
     fn draw(r: BarChart, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
-        let k = r.k
+        let k = Look { push: 0.0, ..r.k }
+        let moving = r.k.push > 0.0
         let t0 = k.clock(sample)
-        let n = r.bars.len().to_f32()
-        let t = t0 * k.pace(1.7 + 0.08 * n)
+        let peak = r.go() + 0.8
+        let t = t0 * k.pace(peak + 1.0)
         let safe = k.safe()
+        let head = r.title.h() + (if r.note.count() > 0 { r.note.h() + 12.0 } else { 0.0 }) + 24.0
+        let top = safe.y + head
+        let floor = safe.y + safe.h - (if r.rows { 0.0 } else { r.size * 1.7 })
+        let win = r.grown(r.win, t, top, floor)
+        let tip = if r.rows { spot(win.box.right(), win.box.y + win.box.h / 2.0) } else { spot(win.box.x + win.box.w / 2.0, win.box.y) }
+        // Reads the title, drops to the winner's foot, goes up with it, and backs off once it has landed.
+        let near: f32 = if k.tall { 1.55 } else if k.square { 1.5 } else { 1.9 }
+        let most = if moving { near * 1.1 } else { 1.0 }
+        let shot = Shot { x: k.w / 2.0, y: k.h / 2.0, zoom: 1.0 + 0.7 * r.k.push * ui.clamp01((t0 - peak) / k.dur) }
+        if moving {
+            let whole = shot
+            if r.title.count() > 0 {
+                let zoom = std.f32.min(near, k.w * 0.86 / std.f32.max(r.title.w, r.note.w))
+                shot = Shot { x: safe.x + std.f32.max(r.title.w, r.note.w) / 2.0, y: safe.y + head / 2.0 - 8.0, zoom: zoom * (1.0 + 0.04 * ui.clamp01(t / TITLE)), lean: -2.0 }
+            }
+            let climb = Shot { x: within(tip.x - (if r.rows { 0.12 * k.w / near } else { 0.0 }), k.w / 2.0 / near, k.w, 40.0), y: within(tip.y + (if r.rows { 0.0 } else { 0.1 * k.h / near }), k.h / 2.0 / near, k.h, 30.0), zoom: near, lean: mix(1.5, -1.0, win.g) }
+            shot = if r.title.count() > 0 { shot.to(climb, (t - TITLE) / 0.45) } else { climb }
+            shot = shot.knocked(t, peak, 0.7).to(whole, (t - peak - 0.3) / 0.7)
+        }
         v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-            let peak: f32 = 0.5 + 0.08 * (n - 1.0) + 0.75
-            k.ground(mut stage, mut v, t0, if r.rows { 0.7 } else { 0.8 }, if r.rows { 0.62 } else { 0.5 }, 0.8 * flare(t, peak))
-            k.group(mut stage, v, t0, 1.0)
-            r.title.draw(mut v, mut stage, "title", Setting { x: safe.x, y: safe.y, ink: k.ink, mark: k.accent, t, each: 0.03, stepped: k.stepped })
-            r.note.draw(mut v, mut stage, "note", Setting { x: safe.x, y: safe.y + r.title.h() + 6.0, ink: k.soft, mark: k.accent, t, at: 0.25, stepped: k.stepped })
-            let head = r.title.h() + (if r.note.count() > 0 { r.note.h() + 12.0 } else { 0.0 }) + 24.0
-            let top = safe.y + head
-            let floor = safe.y + safe.h - (if r.rows { 0.0 } else { r.size * 1.7 })
-            let radius: f32 = if k.paper { 0.0 } else { 6.0 }
+            k.ground(mut stage, mut v, t0, shot, if r.rows { 0.7 } else { 0.8 }, if r.rows { 0.62 } else { 0.5 }, 0.8 * flare(t, peak))
+            r.title.through(mut v, mut stage, "title", Setting { x: safe.x, y: safe.y, ink: k.ink, mark: k.accent, t, each: 0.03 }, k, t0, shot, most)
+            r.note.through(mut v, mut stage, "note", Setting { x: safe.x, y: safe.y + r.title.h() + 6.0, ink: k.soft, mark: k.accent, t, at: 0.25 }, k, t0, shot, most)
+            k.scene(mut stage, v, t0, Shot { lean: 0.0, ..shot })
             let quiet = bloodshot.mix_color(k.bg, k.ink, if luma(k.bg) > 0.18 { 0.42 } else { 0.13 })
             if !r.rows {
-                let _ = bloodshot.draw_panel(mut v, "axis", ui.Rect.new(safe.x, floor, safe.w * arrive(t, 0.2, 0.6), 1.5), bloodshot.PanelSpec { fill: quiet })
+                k.slab(mut stage, shot, ui.Rect.new(safe.x, floor, safe.w * arrive(t, r.go() - 0.8, 0.6), 1.5), 0.0, quiet)
             }
-            let mark = ui.Rect.zero()
             for i in 0..r.bars.len() {
-                let b = r.bars[i]
-                let at = 0.5 + 0.08 * i.to_f32()
-                let g = arrive(t, at, 1.1)
-                let share = (b.fig.value / r.top).to_f32() * g
-                let spec = bloodshot.PanelSpec { radius, fill: if r.hot[i] { k.accent } else { quiet } }
-                let seen = if k.stepped { if t >= at { 1.0 } else { 0.0 } } else { arrive(t, at, 0.3) }
-                let value = b.fig.shown(g)
-                let ink = fade(if r.hot[i] { k.ink } else { k.soft }, seen)
-                if r.rows {
-                    let slot = (floor - top) / n
-                    let y = top + slot * i.to_f32()
-                    let thick = std.f32.min(slot * 0.66, 84.0)
-                    let x = safe.x + r.label_w + 14.0
-                    let w = std.f32.max(2.0, (safe.w - r.label_w - r.value_w - 26.0) * share)
-                    let ty = y + slot / 2.0 - r.size * 0.62
-                    put(mut v, mut stage, "label$i", b.label, safe.x + r.label_w - r.label_ws[i], ty, r.size, BOOK, ink)
-                    if g > 0.0 { let _ = bloodshot.draw_panel(mut v, "bar$i", ui.Rect.new(x, y + (slot - thick) / 2.0, w, thick), spec) }
-                    if r.hot[i] { mark = ui.Rect.new(x, y + (slot - thick) / 2.0, w, thick) }
-                    put(mut v, mut stage, "value$i", value, x + w + 10.0, ty, r.size, BOLD, ink)
-                } else {
-                    let slot = safe.w / n
-                    let thick = std.f32.min(slot * 0.66, 110.0)
-                    let x = safe.x + slot * i.to_f32()
-                    let h = std.f32.max(2.0, (floor - top - r.size * 1.5) * share)
-                    if g > 0.0 { let _ = bloodshot.draw_panel(mut v, "bar$i", ui.Rect.new(x + (slot - thick) / 2.0, floor - h, thick, h), spec) }
-                    if r.hot[i] { mark = ui.Rect.new(x + (slot - thick) / 2.0, floor - h, thick, h) }
-                    put(mut v, mut stage, "value$i", value, x + (slot - r.value_ws[i]) / 2.0, floor - h - r.size * 1.4, r.size, BOLD, ink)
-                    put(mut v, mut stage, "label$i", b.label, x + (slot - r.label_ws[i]) / 2.0, floor + r.size * 0.45, r.size, BOOK, ink)
-                }
+                let b = r.grown(i, t, top, floor)
+                if b.g > 0.0 { k.slab(mut stage, shot, b.box, 6.0, if r.hot[i] { k.accent } else { quiet }) }
             }
             // The winner heats up towards its end, then throws sparks as it lands.
-            if mark.w > 0.0 && mark.h > 0.0 && r.hot.len() > 1 {
-                k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform {})
-                let inset = if k.paper { 0.0 } else { 2.0 }
+            if win.g > 0.0 && r.hot.len() > 1 {
+                k.scene(mut stage, v, t0, Shot { lean: 0.0, ..shot })
                 let hot = if luma(k.bg) > 0.18 { bloodshot.mix_color(k.accent, rgb(0x000000u32), 0.25) } else { rgb(0xFFC27Au32) }
                 let clear = fade(k.accent, 0.0)
-                let b = ui.Rect.new(mark.x + inset, mark.y + inset, std.f32.max(0.0, mark.w - 2.0 * inset), std.f32.max(0.0, mark.h - 2.0 * inset))
-                let c = [ui.canvas.Pt { x: b.x, y: b.y }, ui.canvas.Pt { x: b.right(), y: b.y }, ui.canvas.Pt { x: b.right(), y: b.bottom() }, ui.canvas.Pt { x: b.x, y: b.bottom() }]
+                let m = k.box(shot, win.box)
+                let b = ui.Rect.new(m.x + 2.0, m.y + 2.0, std.f32.max(0.0, m.w - 4.0), std.f32.max(0.0, m.h - 4.0))
+                let c = [k.leant(shot, spot(b.x, b.y)), k.leant(shot, spot(b.right(), b.y)), k.leant(shot, spot(b.right(), b.bottom())), k.leant(shot, spot(b.x, b.bottom()))]
                 if r.rows { stage.fill_quad_gradient(c, [clear, hot, hot, clear]) } else { stage.fill_quad_gradient(c, [hot, hot, clear, clear]) }
-                let tip_x = if r.rows { mark.right() } else { mark.x + mark.w / 2.0 }
-                let tip_y = if r.rows { mark.y + mark.h / 2.0 } else { mark.y }
-                k.strike(mut stage, t - peak, tip_x, tip_y, 26.0, 20.0, 11u32)
+                let p = k.held(shot, tip.x, tip.y)
+                k.strike(mut stage, t - peak, p.x, p.y, 26.0 * shot.zoom, 20.0 * shot.zoom, 11u32)
             }
+            let tags: Vec<Tag> = []
+            for i in 0..r.bars.len() {
+                let b = r.grown(i, t, top, floor)
+                let ink = fade(if r.hot[i] { k.ink } else { k.soft }, ui.clamp01((t - b.at) / 0.07))
+                let value = r.bars[i].fig.shown(b.g)
+                let (lx, ly, vx, vy) = if r.rows {
+                    let ty = b.slot.y + b.slot.h / 2.0 - r.size * 0.62
+                    (safe.x + r.label_w - r.label_ws[i], ty, b.box.right() + 10.0, ty)
+                } else {
+                    (b.slot.x + (b.slot.w - r.label_ws[i]) / 2.0, floor + r.size * 0.45, b.slot.x + (b.slot.w - r.value_ws[i]) / 2.0, b.box.y - r.size * 1.4)
+                }
+                tags.push(Tag { key: "label$i", text: r.bars[i].label.clone(), box: ui.Rect.new(lx, ly, r.label_ws[i], r.size), face: BOOK, ink })
+                k.tag(mut v, mut stage, t0, shot, most, Tag { key: "value$i", text: value, box: ui.Rect.new(vx, vy, r.value_ws[i], r.size), face: BOLD, ink })
+            }
+            k.tags(mut v, mut stage, t0, shot, most, tags)
         }
     }
 }
