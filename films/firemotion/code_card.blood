@@ -6,13 +6,14 @@ pub struct CodeCardSet { look: Look, code: str, title: str, typing: str }
 pub fn code_card_bind(mut p: bloodshot.FilmParams) -> CodeCardSet fails { bloodshot.Error } {
     CodeCardSet {
         look: bind_look(mut p, Defaults { seconds: 6.0 })?
-        code: words(mut p, "code", "$ firemotion render bar-chart\n# 180 frames\n✓ out/bar-chart.mp4", 1600, "Up to 16 lines. Lines starting with $ or > are typed, # lines are quiet, ✓ lines use the accent colour")?
+        code: words(mut p, "code", "$ firemotion render bar-chart\n# 180 frames\n✓ out/bar-chart.mp4", 1600, "Up to 16 lines; long ones wrap in vertical. Lines starting with $ or > are typed, # lines are quiet, ✓ lines use the accent colour")?
         title: words(mut p, "title", "Terminal", 60, "Name on the window")?
         typing: pick(mut p, "typing", "commands", ["commands", "all", "none"], "Which lines are typed")?
     }
 }
 
-pub struct CodeLine { priv text: str, priv typed: bool, priv at: f32, priv long: f32 }
+/// `kind`: 0 code, 1 quiet, 2 accent.
+pub struct CodeLine { priv text: str, priv kind: u8, priv typed: bool, priv at: f32, priv long: f32 }
 pub struct CodeCard { priv k: Look, priv lines: Vec<CodeLine>, priv title: Block, priv size: f32, priv cell: f32, priv w: f32, priv end: f32 }
 
 pub fn code_card_film(s: CodeCardSet) -> bloodshot.Scene<CodeCard> needs { std.sys.Env, bloodshot.TextHost } fails { bloodshot.Error } {
@@ -22,24 +23,59 @@ pub fn code_card_film(s: CodeCardSet) -> bloodshot.Scene<CodeCard> needs { std.s
     let lines: Vec<CodeLine> = []
     let at: f32 = 0.55
     let widest: u64 = 0
+    // A phone is narrow: long lines wrap there, so the text stays big.
+    let room: u64 = if k.tall { 22 } else { 1000 }
     for raw in s.code.replace("\\n", "\n").replace("\t", "    ").split("\n") {
-        let n: u64 = 0
-        for _c in raw.chars() { n += 1 }
-        if n > widest { widest = n }
-        let typed = n > 0 && (s.typing == "all" || (s.typing == "commands" && (raw.starts_with("$") || raw.starts_with(">"))))
-        let long = if typed { n.to_f32() / 26.0 } else { 0.0 }
-        lines.push(CodeLine { text: raw.clone(), typed, at, long })
-        at += if typed { long + 0.35 } else { 0.12 }
+        let typed = raw.len > 0 && (s.typing == "all" || (s.typing == "commands" && (raw.starts_with("$") || raw.starts_with(">"))))
+        let kind: u8 = if raw.starts_with("#") { 1u8 } else if raw.starts_with("✓") { 2u8 } else { 0u8 }
+        for part in code_wrap(raw, room) {
+            let n = code_length(part)
+            if n > widest { widest = n }
+            let long = if typed { n.to_f32() / 26.0 } else { 0.0 }
+            lines.push(CodeLine { text: part.clone(), kind, typed, at, long })
+            at += long
+        }
+        at += if typed { 0.35 } else { 0.12 }
     }
     if widest == 0 { fail bad("code is empty") }
+    // Room for the caret after the longest line.
+    widest += 1
     if lines.len() > 16 { fail bad("code has ${lines.len()} lines; at most 16 fit") }
     let one = bloodshot.exact_advance("0000000000", 100.0, MONO) / 1000.0
     let inside = safe.w - 52.0
     let size = std.f32.min(std.f32.min(44.0, inside / (widest.to_f32() * one)), (safe.h - 100.0) / (lines.len().to_f32() * 1.55))
-    if size < 12.0 { fail bad("code: the longest line has $widest characters, too many to read; break it up (about ${(inside / (12.0 * one)).to_u64()} fit)") }
+    if size < 12.0 { fail bad("code: the longest line has ${widest - 1} characters, too many to read; break it up (about ${(inside / (12.0 * one)).to_u64()} fit)") }
     let title = fit("title", s.title, Fit { face: BOOK, w: safe.w - 140.0, h: 24.0, size: 15.0, least: 11.0, lines: 1 })?
     let w = std.f32.max(widest.to_f32() * one * size + 52.0, safe.w * (if k.tall || k.square { 1.0 } else { 0.86 }))
     film(k, "Code card", CodeCard { k, lines, title, size, cell: one * size, w, end: at }, bloodshot.Geometry3D {}, [])?
+}
+
+priv fn code_length(s: str) -> u64 {
+    let n: u64 = 0
+    for _c in s.chars() { n += 1 }
+    n
+}
+
+/// Breaks a line at spaces so each part has at most `room` characters where it can. Later parts are indented.
+priv fn code_wrap(s: str, room: u64) -> Vec<str> {
+    let parts: Vec<str> = []
+    if code_length(s) <= room { parts.push(s.clone()); return parts }
+    let lean: u64 = 0
+    while lean < s.len && s.byte(lean) == 32u8 { lean += 1 }
+    let line = s[0..lean].clone()
+    let empty = true
+    let rest = s[lean..].clone()
+    for w in rest.split(" ") {
+        if !empty && code_length(line) + 1 + code_length(w) > room {
+            parts.push(line.clone())
+            line = "${s[0..lean]}  $w"
+        } else {
+            line = if empty { "$line$w" } else { "$line $w" }
+        }
+        empty = false
+    }
+    parts.push(line.clone())
+    parts
 }
 
 /// The first `n` characters.
@@ -57,7 +93,7 @@ impl bloodshot.Painter for CodeCard {
         let t = t0 * k.pace(r.end)
         let safe = k.safe()
         let lead = r.size * 1.55
-        let h = std.f32.max(r.lines.len().to_f32() * lead + 92.0, if k.tall { 300.0 } else { 240.0 })
+        let h = std.f32.max(r.lines.len().to_f32() * lead + 92.0, if k.tall { 380.0 } else { 240.0 })
         let x = (k.w - r.w) / 2.0
         let y = safe.y + (safe.h - h) / 2.0
         let come = arrive(t, 0.0, 0.5)
@@ -85,7 +121,7 @@ impl bloodshot.Painter for CodeCard {
                 for _c in l.text.chars() { n += 1 }
                 let shown = if l.typed { std.num.min<u64>(n, ((t - l.at) * 26.0).to_u64()) } else { n }
                 let command = l.text.starts_with("$") || l.text.starts_with(">")
-                let tone = if l.text.starts_with("#") { quiet } else if l.text.starts_with("✓") { readable(k.accent, k.card) } else { ink }
+                let tone = if l.kind == 1u8 { quiet } else if l.kind == 2u8 { readable(k.accent, k.card) } else { ink }
                 if command && shown > 0 {
                     put(mut v, mut stage, "sign$i", l.text[0..1], x + 26.0, ly, r.size, MONO, readable(k.accent, k.card))
                     if shown > 1 { put(mut v, mut stage, "line$i", first(l.text, shown)[1..].trim(), x + 26.0 + 2.0 * r.cell, ly, r.size, MONO, tone) }

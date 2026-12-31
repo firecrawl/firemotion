@@ -96,8 +96,27 @@ export async function describe(preset: Preset, style?: string) {
   }));
 }
 
-function sets(settings: Settings, folder: string): string[] {
-  return Object.entries(settings).flatMap(([name, value]) => [
+/** Settings filled with sample content. Once a caller sets one of `all`, the sample no longer fits the rest. */
+const SAMPLE: Partial<Record<Preset, { all: string[]; optional: string[] }>> = {
+  "big-number": { all: ["value", "label"], optional: [] },
+  "bar-chart": { all: ["bars", "title"], optional: ["note"] },
+  annotate: { all: ["image", "x", "y", "w", "h"], optional: ["label"] },
+};
+
+/** Which sample content would be left beside the caller's own. */
+function leftovers(preset: Preset, settings: Settings): string[] {
+  const all = SAMPLE[preset]?.all ?? [];
+  const missing = all.filter((name) => settings[name] === undefined);
+  if (missing.length === 0 || missing.length === all.length) return [];
+  return [`${missing.join(", ")} still shows the sample; set it to match your content`];
+}
+
+function sets(preset: Preset, settings: Settings, folder: string): string[] {
+  const sample = SAMPLE[preset];
+  const own = sample?.all.some((name) => settings[name] !== undefined) ?? false;
+  const blank: Settings = {};
+  if (own) for (const name of sample?.optional ?? []) blank[name] = "";
+  return Object.entries({ ...blank, ...settings }).flatMap(([name, value]) => [
     "--set",
     `${name}=${asText(name, value, folder)}`,
   ]);
@@ -119,7 +138,11 @@ export async function check(
   settings: Settings,
   folder = process.cwd(),
 ): Promise<string[]> {
-  const { out, err, code } = await run(preset, ["--lint", "--json", ...sets(settings, folder)]);
+  const { out, err, code } = await run(preset, [
+    "--lint",
+    "--json",
+    ...sets(preset, settings, folder),
+  ]);
   if (!out.startsWith("{"))
     throw new UserError(code === 0 ? "the check returned nothing" : reason(err, out));
   const { frames, findings } = Lint.parse(JSON.parse(out));
@@ -129,7 +152,7 @@ export async function check(
     const allowed = key === "contrast" ? (dims ? Infinity : frames / 4) : 0;
     return (findings[key] ?? 0) > allowed ? [message] : [];
   });
-  return [...new Set(found)];
+  return [...new Set(found), ...leftovers(preset, settings)];
 }
 
 function target(file: string, folder: string, allowed: string[]): string {
@@ -150,7 +173,7 @@ async function make(
 ): Promise<Made> {
   const start = performance.now();
   const [made, warnings] = await Promise.all([
-    run(preset, [...args, ...sets(settings, folder)]).then((result) => {
+    run(preset, [...args, ...sets(preset, settings, folder)]).then((result) => {
       if (result.code !== 0) throw new UserError(reason(result.err, result.out));
       return result;
     }),

@@ -33,4 +33,6 @@ Use the MCP tools if they are connected, otherwise the CLI (`src/cli.ts help` in
 
 `render_video` refuses a video that isn't good enough and says why. Stills and sheets show the same problems as `warnings`: fix those first.
 
+Set every text a preset shows. If you set the number but not its label, the video is refused, because the sample label would be wrong.
+
 Passing isn't the same as great. Look at the sheet and ask: is there one moment to remember? If not, cut words, pick a stronger number, or choose another preset.

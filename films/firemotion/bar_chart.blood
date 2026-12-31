@@ -53,11 +53,11 @@ pub fn bar_chart_film(s: BarChartSet) -> bloodshot.Scene<BarChart> needs { std.s
     if s.layout == "columns" && !side_by_side { fail bad("layout: the labels are too long for columns; use rows") }
     let rows = s.layout == "rows" || (s.layout == "auto" && (!side_by_side || k.tall))
     if rows {
-        size = std.f32.min(24.0, 270.0 / n)
+        size = std.f32.min(28.0, 270.0 / n)
         while size > 13.0 && widest(bars, size, false) + widest(bars, size, true) > safe.w * 0.6 { size -= 0.5 }
         if widest(bars, size, false) + widest(bars, size, true) > safe.w * 0.68 { fail bad("bars: a label is too long to leave room for its bar; shorten it") }
     }
-    let title = fit("title", s.title, Fit { face: k.head, w: safe.w, h: if k.tall { 150.0 } else { 112.0 }, size: if k.tall { 54.0 } else { 50.0 }, least: 22.0, lead: 1.08, lines: 3 })?
+    let title = fit("title", s.title, Fit { face: k.head, w: safe.w, h: if k.tall { 150.0 } else { 112.0 }, size: if k.tall { 64.0 } else { 50.0 }, least: 22.0, lead: 1.08, lines: 3 })?
     let note = fit("note", s.note, Fit { face: BOOK, w: safe.w, h: 40.0, size: 17.0, least: 13.0, lines: 2 })?
     let label_ws: Vec<f32> = []
     for b in bars { label_ws.push(bloodshot.exact_advance(b.label, size, BOOK)) }
@@ -102,7 +102,7 @@ impl bloodshot.Painter for BarChart {
                 if r.rows {
                     let slot = (floor - top) / n
                     let y = top + slot * i.to_f32()
-                    let thick = std.f32.min(slot * 0.66, 44.0)
+                    let thick = std.f32.min(slot * 0.66, 84.0)
                     let x = safe.x + r.label_w + 14.0
                     let w = std.f32.max(2.0, (safe.w - r.label_w - r.value_w - 26.0) * share)
                     let ty = y + slot / 2.0 - r.size * 0.62

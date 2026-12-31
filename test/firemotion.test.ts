@@ -128,6 +128,13 @@ group("content", () => {
     expect(likeness(last, first)).toBeGreaterThan(likeness(middle, next) - 1);
   });
 
+  test("a long command wraps in vertical instead of being refused", async () => {
+    const code =
+      "$ firemotion render bar-chart --set title=Planets --set style=paper --set seconds=4";
+    const made = await render("code-card", { code, format: "vertical" }, "wrapped.mp4", folder);
+    expect(made.warnings).toEqual([]);
+  });
+
   test("bars are drawn with the camera still too", async () => {
     const [before, after] = await Promise.all([barColour(0), barColour(5)]);
     expect((after[1] ?? 0) - (before[1] ?? 0)).toBeGreaterThan(100);
@@ -140,7 +147,7 @@ group("content", () => {
     }));
     const found = await Promise.all(
       ["landscape", "vertical", "square"].flatMap((format) => [
-        check("bar-chart", { format, bars }),
+        check("bar-chart", { title: "Every bar at once", format, bars }),
         check("pixel-word", { format, word: "WWWWWWWW" }),
         check("headline", {
           format,
@@ -187,6 +194,26 @@ group("mistakes get an answer an agent can act on", () => {
       /Not good enough/,
     );
     expect(await Bun.file(join(folder, "refused.mp4")).exists()).toBe(false);
+  });
+
+  test("your own content is never mixed with the sample's", async () => {
+    const bars = "Ours: 12%; Theirs: 48%";
+    const mixed: [Parameters<typeof render>[0], Record<string, unknown>, RegExp][] = [
+      ["bar-chart", { bars }, /title still shows the sample/],
+      ["big-number", { value: "87%" }, /label still shows the sample/],
+      ["big-number", { label: "Of teams" }, /value still shows the sample/],
+      ["annotate", { image: join(HOME, "assets/sample.png") }, /x, y, w, h still shows the sample/],
+    ];
+    for (const [preset, settings, why] of mixed) {
+      expect(await message(render(preset, settings, "mixed.mp4", folder))).toMatch(why);
+    }
+    // The sample's unit must not end up under someone else's title.
+    const at = async (note: Record<string, string>, file: string) =>
+      hash(
+        (await still("bar-chart", { bars, title: "Which is faster?", ...note }, file, 3, folder))
+          .file,
+      );
+    expect(await at({}, "bare.png")).toBe(await at({ note: "" }, "blank.png"));
   });
 
   test("a see-through video needs a file type that can hold one", async () => {

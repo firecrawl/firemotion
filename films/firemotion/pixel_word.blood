@@ -132,7 +132,7 @@ pub fn pixel_word_film(s: PixelWordSet) -> bloodshot.Scene<PixelWord> needs { st
     if glyphs.is_empty() || glyphs.len() > 8 { fail bad("word: give it 1 to 8 characters") }
     let floor = if k.tall { 830.0 } else { k.h * 0.9 }
     let mid = k.w / 2.0
-    let unit: f32 = if k.tall { 8.5 } else { 7.0 }
+    let unit: f32 = if k.tall { 10.0 } else { 7.0 }
     let shape: Vec<Cell> = []
     for y in 0..62 { for x in 0..41 {
         let fx = x.to_f32() - 20.0
@@ -144,7 +144,7 @@ pub fn pixel_word_film(s: PixelWordSet) -> bloodshot.Scene<PixelWord> needs { st
     let sub: u64 = 6
     while sub > 2 && dots * sub * sub > 1500 { sub -= 1 }
     let cols = (glyphs.len() * 6 - 1).to_f32()
-    let to = std.f32.min((k.w - 100.0) / cols, k.h * 0.4 / 7.0) / sub.to_f32()
+    let to = std.f32.min((k.w - (if k.tall { 72.0 } else { 100.0 })) / cols, k.h * 0.4 / 7.0) / sub.to_f32()
     let left = mid - cols * sub.to_f32() * to / 2.0 + to / 2.0
     let top = (if k.tall { 400.0 } else { k.h * 0.46 }) - 3.5 * sub.to_f32() * to
     let word: Vec<Cell> = []

@@ -45,8 +45,8 @@ pub fn big_number_film(s: BigNumberSet) -> bloodshot.Scene<BigNumber> needs { st
         size *= safe.w / w * 0.995
     }
     let digits = shaped(k, f, size, !below)?
-    let unit = fit("value", if below { f.post.trim() } else { "" }, Fit { face: k.head, w: safe.w, h: 90.0, size: 64.0, least: 20.0, lines: 1 })?
-    let label = fit("label", s.label, Fit { face: BOLD, w: safe.w, h: safe.h * 0.28, size: if k.tall { 42.0 } else { 40.0 }, least: 18.0, lead: 1.2, lines: 3 })?
+    let unit = fit("value", if below { f.post.trim() } else { "" }, Fit { face: k.head, w: safe.w, h: 150.0, size: 116.0, least: 20.0, lines: 1 })?
+    let label = fit("label", s.label, Fit { face: BOLD, w: safe.w, h: safe.h * 0.28, size: if k.tall { 60.0 } else { 40.0 }, least: 18.0, lead: 1.2, lines: 3 })?
     let note = fit("note", s.note, Fit { face: BOOK, w: safe.w, h: 44.0, size: 17.0, least: 13.0, lines: 2 })?
     // The odometer blurs its own digits. Camera blur on top costs ten times the render and shows nothing more.
     film(k, "Big number", BigNumber { k, w: reel.width_pt(digits), digits, reel, unit, label, note, start, end }, bloodshot.Geometry3D {}, [], false)?
