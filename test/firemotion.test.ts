@@ -125,6 +125,13 @@ group("content", () => {
     expect(new Set(await Promise.all(shots.map((s) => hash(s.file)))).size).toBe(looks.length);
   }, 30_000);
 
+  test("a headline's marked words keep their colour until they are struck", async () => {
+    const [plain, coloured] = await Promise.all(
+      ["underline", "color"].map((mark) => still("headline", { mark }, `${mark}.png`, 2.3, folder)),
+    );
+    expect(await hash(coloured?.file ?? "")).toBe(await hash(plain?.file ?? "no"));
+  });
+
   test("bars are drawn with the camera still too", async () => {
     const [before, after] = await Promise.all([barColour(0), barColour(5)]);
     expect(green(after) - green(before)).toBeGreaterThan(80);

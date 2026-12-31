@@ -55,4 +55,4 @@ Its defaults, and anything an agent can set, must look like a studio made it. A 
 
 ## Limits
 
-No sound. Only checked on an Apple silicon Mac. 3D takes far longer than 2D. Fonts are open source, each with its licence in `fonts/`.
+No sound. Only checked on an Apple silicon Mac. 3D takes far longer than 2D. Fonts are open source, each with its licence in `fonts/`. `FiremotionItalic.ttf` is Playfair Display ExtraBold Italic under another name, as its licence asks of a changed copy.

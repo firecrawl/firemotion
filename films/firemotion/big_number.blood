@@ -15,6 +15,8 @@ pub fn big_number_bind(mut p: bloodshot.FilmParams) -> BigNumberSet fails { bloo
 pub struct BigNumber {
     priv k: Look, priv digits: bloodshot.TabularDigits, priv reel: bloodshot.Odometer, priv w: f32
     priv unit: Block, priv label: Block, priv note: Block, priv start: f32, priv end: f32
+    /// Room under the digits, more when a comma hangs there.
+    priv gap: f32
 }
 
 pub fn big_number_film(s: BigNumberSet) -> bloodshot.Scene<BigNumber> needs { std.sys.Env, bloodshot.TextHost } fails { bloodshot.Error } {
@@ -37,7 +39,7 @@ pub fn big_number_film(s: BigNumberSet) -> bloodshot.Scene<BigNumber> needs { st
     }
     // On a phone a long unit goes under the number, so the digits can fill the frame.
     let below = k.tall && f.post.trim().len > 1
-    let size: f32 = if k.tall { 190.0 } else if k.square { 190.0 } else { 260.0 }
+    let size: f32 = if k.tall { 320.0 } else if k.square { 300.0 } else { 340.0 }
     for _pass in 0..3 {
         let digits = shaped(k, f, size, !below)?
         let w = reel.width_pt(digits)
@@ -48,7 +50,7 @@ pub fn big_number_film(s: BigNumberSet) -> bloodshot.Scene<BigNumber> needs { st
     let unit = fit("value", if below { f.post.trim() } else { "" }, Fit { face: k.head, w: safe.w, h: 150.0, size: 116.0, least: 20.0, lines: 1 })?
     let label = fit("label", s.label, Fit { face: BOLD, w: safe.w, h: safe.h * 0.28, size: if k.tall { 60.0 } else { 40.0 }, least: 18.0, lead: 1.2, lines: 3 })?
     let note = fit("note", s.note, Fit { face: BOOK, w: safe.w, h: 44.0, size: 17.0, least: 13.0, lines: 2 })?
-    film(k, "Big number", BigNumber { k, w: reel.width_pt(digits), digits, reel, unit, label, note, start, end }, bloodshot.Geometry3D {}, [], false)?
+    film(k, "Big number", BigNumber { k, gap: if f.commas { size * 0.13 } else { 0.0 }, w: reel.width_pt(digits), digits, reel, unit, label, note, start, end }, bloodshot.Geometry3D {}, [], false)?
 }
 
 priv fn shaped(k: Look, f: Figure, size: f32, suffix: bool) -> bloodshot.TabularDigits needs { bloodshot.TextHost } fails { bloodshot.Error } {
@@ -59,7 +61,7 @@ priv fn shaped(k: Look, f: Figure, size: f32, suffix: bool) -> bloodshot.Tabular
     bloodshot.TabularDigits {
         prefix: if pre.len > 0 { .Some(bloodshot.DisplayLine.shape(pre, if pre == "-" { face } else { small })?) } else { .None }
         suffix: if suffix && post.len > 0 { .Some(bloodshot.DisplayLine.shape(post, small)?) } else { .None }
-        affix_gap_pt: size * (if f.post.starts_with(" ") { 0.14 } else { 0.05 })
+        affix_gap_pt: size * (if f.post.starts_with(" ") { 0.12 } else { 0.015 })
         ..bloodshot.TabularDigits.shape(face)?
     }
 }
@@ -85,7 +87,7 @@ impl bloodshot.Painter for BigNumber {
         let safe = k.safe()
         let cap = r.digits.line.cap_pt
         let note = if r.note.count() > 0 { r.note.h() + 14.0 } else { 0.0 }
-        let top = safe.y + (safe.h - cap - r.unit.h() - 34.0 - r.label.h() - note) / 2.0
+        let top = safe.y + (safe.h - cap - r.gap - r.unit.h() - 34.0 - r.label.h() - note) / 2.0
         let seen = arrive(t, 0.0, 0.35)
         let mid = top + cap / 2.0
         let moving = r.k.push > 0.0
@@ -113,9 +115,9 @@ impl bloodshot.Painter for BigNumber {
             stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: k.presence(t0), sx: shot.zoom, sy: shot.zoom, anchor_x: shot.x, anchor_y: shot.y, tx: k.w / 2.0 - shot.x, ty: k.h / 2.0 - shot.y })
             k.tilt(mut stage, ui.Rect.new((k.w - r.w) / 2.0, top, r.w, cap), yaw, 0.0)
             let after = land + 0.05
-            r.unit.draw(mut v, mut stage, "unit", Setting { x: (k.w - r.unit.w) / 2.0, y: top + cap + 14.0, align: 0.5, ink: k.accent, mark: k.accent, t, at: after, stepped: k.stepped })
-            r.label.draw(mut v, mut stage, "label", Setting { x: (k.w - r.label.w) / 2.0, y: top + cap + r.unit.h() + 34.0, align: 0.5, ink: k.ink, mark: k.accent, t, at: after, each: 0.05, stepped: k.stepped })
-            r.note.draw(mut v, mut stage, "note", Setting { x: (k.w - r.note.w) / 2.0, y: top + cap + r.unit.h() + 48.0 + r.label.h(), align: 0.5, ink: k.soft, mark: k.ink, t, at: after + 0.4, stepped: k.stepped })
+            r.unit.draw(mut v, mut stage, "unit", Setting { x: (k.w - r.unit.w) / 2.0, y: top + cap + r.gap + 14.0, align: 0.5, ink: k.accent, mark: k.accent, t, at: after, stepped: k.stepped })
+            r.label.draw(mut v, mut stage, "label", Setting { x: (k.w - r.label.w) / 2.0, y: top + cap + r.gap + r.unit.h() + 34.0, align: 0.5, ink: k.ink, mark: k.accent, t, at: after, each: 0.05, stepped: k.stepped })
+            r.note.draw(mut v, mut stage, "note", Setting { x: (k.w - r.note.w) / 2.0, y: top + cap + r.gap + r.unit.h() + 48.0 + r.label.h(), align: 0.5, ink: bloodshot.mix_color(k.ink, k.bg, 0.3), mark: k.ink, t, at: after + 0.4, stepped: k.stepped })
         }
     }
 }

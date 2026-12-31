@@ -15,7 +15,7 @@ pub fn headline_bind(mut p: bloodshot.FilmParams) -> HeadlineSet fails { bloodsh
     }
 }
 
-pub struct Headline { priv k: Look, priv text: Block, priv kicker: Block, priv sub: Block, priv align: f32, priv mark: str, priv shapes: Vec<bloodshot.DisplayLine>, priv stops: Vec<Stop>, priv lock: f32 }
+pub struct Headline { priv k: Look, priv text: Block, priv kicker: Block, priv sub: Block, priv align: f32, priv mark: str, priv shapes: Vec<bloodshot.DisplayLine>, priv cap: f32, priv stops: Vec<Stop>, priv lock: f32 }
 
 /// One place the camera stops: the lines it shows, when it is there, and how close it is.
 @derive(Copy)
@@ -31,7 +31,7 @@ pub fn headline_film(s: HeadlineSet) -> bloodshot.Scene<Headline> needs { std.sy
     let k = s.look
     let safe = k.safe()
     let lead: f32 = if s.mark == "label" { 1.24 } else { 1.1 }
-    let text = fit("text", s.text, Fit { face: k.head, w: safe.w - 14.0, h: safe.h * 0.86, size: if k.tall { 104.0 } else if k.square { 92.0 } else { 122.0 }, least: 26.0, lead, lines: 7 })?
+    let text = fit("text", s.text, Fit { face: k.head, w: safe.w - 14.0, h: safe.h * 0.86, size: if k.tall { 104.0 } else if k.square { 92.0 } else { 122.0 }, least: 26.0, lead, lines: 7, accent: ITALIC, swell: 1.1 })?
     if text.lines.is_empty() { fail bad("text is empty") }
     if text.count() > 18 { fail bad("text has ${text.count()} words; a headline works up to 18. Move the rest to sub, or make two videos") }
     let marked: u64 = 0
@@ -57,7 +57,11 @@ pub fn headline_film(s: HeadlineSet) -> bloodshot.Scene<Headline> needs { std.sy
     }
     let lock = if k.push == 0.0 { at * 0.5 } else { at }
     let shapes = outlines("text", text)?
-    film(k, "Headline", Headline { shapes, stops, lock, k, text, kicker, sub, align: if s.align == "center" { 0.5 } else { 0.0 }, mark: s.mark.clone() }, bloodshot.Geometry3D {}, [])?
+    // Both fonts stand on one baseline, set by the plain one.
+    let cap = shapes[0].cap_pt
+    let n: u64 = 0
+    for l in text.lines { for w in l.words { if !w.marked { cap = shapes[n].cap_pt }; n += 1 } }
+    film(k, "Headline", Headline { shapes, cap, stops, lock, k, text, kicker, sub, align: if s.align == "center" { 0.5 } else { 0.0 }, mark: s.mark.clone() }, bloodshot.Geometry3D {}, [])?
 }
 
 /// How far line `i` stands from its place in the finished headline before the lines lock together.
@@ -153,7 +157,8 @@ impl bloodshot.Painter for Headline {
                 let off = r.apart(i)
                 let l = r.text.lines[i]
                 // Up close the line sits in the middle of its slot, so words already there never move over.
-                let left = x + r.align * (r.text.w - l.w) + off.x * (1.0 - shut)
+                let own = x + r.align * (r.text.w - l.w)
+                let left = own + off.x * (1.0 - shut)
                 let ly = y + i.to_f32() * line + line / 2.0 + off.y * (1.0 - shut)
                 for w in l.words {
                     let start = (if stop == 0 { 0.0 } else { r.stops[stop].at + WHIP * 0.45 }) + (n - first).to_f32() * EACH
@@ -161,7 +166,7 @@ impl bloodshot.Painter for Headline {
                     n += 1
                     if up <= 0.0 { continue }
                     let word = r.shapes[n - 1]
-                    let c = k.seen(shot, left + w.x, ly + word.cap_pt / 2.0 + (1.0 - up) * r.text.size * 0.55)
+                    let c = k.seen(shot, left + w.x, ly + r.cap / 2.0 + (1.0 - up) * r.text.size * 0.55)
                     let size = r.text.size * shot.zoom
                     // Nothing outside the picture is drawn.
                     if c.x > k.w + 60.0 || c.x + w.w * shot.zoom < -60.0 || c.y - size > k.h + 60.0 || c.y + size * 0.4 < -60.0 { continue }
@@ -169,9 +174,9 @@ impl bloodshot.Painter for Headline {
                     let gone: f32 = 0.0
                     for j in 0..runs.len() {
                         let b = runs[j].box
-                        let mid = left + w.x + w.w / 2.0
+                        let mid = own + w.x + w.w / 2.0
                         if (b.y - y - i.to_f32() * line).abs() > 1.0 || mid < b.x || mid > b.x + b.w { continue }
-                        gone = (arrive(t, struck - 0.05 + 0.12 * j.to_f32(), 0.4) * (b.w + r.text.size * 0.4) - (left + w.x - b.x)) / w.w
+                        gone = (arrive(t, struck - 0.05 + 0.12 * j.to_f32(), 0.4) * (b.w + r.text.size * 0.4) - (own + w.x - b.x)) / w.w
                     }
                     let spot = bloodshot.DisplaySpot { x: c.x, y: c.y, align: 0.0, scale: shot.zoom, ink: k.ink, alpha: ui.clamp01(up * 1.4) }
                     if gone <= 0.0 { word.draw(mut stage, spot) } else {

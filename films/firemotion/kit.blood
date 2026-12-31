@@ -7,6 +7,8 @@ pub const BOLD: u8 = 18u8
 pub const CONDENSED: u8 = 19u8
 pub const SERIF: u8 = 21u8
 pub const CUTOUT: u8 = 20u8
+pub const THICK: u8 = 22u8
+pub const ITALIC: u8 = 23u8
 
 /// The settings every preset has, resolved.
 @derive(Copy)
@@ -101,7 +103,7 @@ pub fn bind_look(mut p: bloodshot.FilmParams, d: Defaults) -> Look fails { blood
         paper, stepped: paper, backdrop, fades: ending == "fade"
         dur, fps: if fps == "24" { 24u32 } else if fps == "60" { 60u32 } else { 30u32 }
         push: if camera == "push" { 0.055 } else { 0.0 }
-        world, raw, head: if world == PAPER { SERIF } else if world == PRINT { CONDENSED } else if world == CUT { CUTOUT } else { HEAVY }
+        world, raw, head: if world == PAPER { SERIF } else if world == PRINT { CONDENSED } else if world == CUT { CUTOUT } else if world == GLASS { THICK } else { HEAVY }
     }
 }
 
@@ -480,6 +482,8 @@ pub fn font_specs() -> Vec<bloodshot.FontSpec> needs { std.sys.Env } {
         bloodshot.FontSpec { slot: BOLD, spec: "$at/fonts/InterDisplay-Bold.ttf" }
         bloodshot.FontSpec { slot: CONDENSED, spec: "$at/fonts/Anton-Regular.ttf" }
         bloodshot.FontSpec { slot: CUTOUT, spec: "$at/fonts/LondrinaSolid-Black.ttf" }
+        bloodshot.FontSpec { slot: THICK, spec: "$at/fonts/Archivo-ExtraCondensedBlack.ttf" }
+        bloodshot.FontSpec { slot: ITALIC, spec: "$at/fonts/FiremotionItalic.ttf" }
         bloodshot.FontSpec { slot: SERIF, spec: "$at/fonts/Gelasio.ttf" }
     ]
 }
@@ -491,9 +495,9 @@ pub fn load_fonts() needs { std.sys.Env, bloodshot.TextHost } fails { bloodshot.
 
 pub struct Word { pub text: str, pub x: f32, pub w: f32, pub marked: bool }
 pub struct Line { pub words: Vec<Word>, pub w: f32 }
-/// Wrapped text at one size.
-pub struct Block { pub lines: Vec<Line>, pub size: f32, pub lead: f32, pub face: u8, pub w: f32 }
-pub struct Fit { pub face: u8, pub w: f32, pub h: f32, pub size: f32, pub least: f32, pub lead: f32 = 1.2, pub lines: u64 = 12 }
+/// Wrapped text at one size. `outlines` draws its marked words in `accent`, `swell` times the size.
+pub struct Block { pub lines: Vec<Line>, pub size: f32, pub lead: f32, pub face: u8, pub w: f32, pub accent: u8, pub swell: f32 }
+pub struct Fit { pub face: u8, pub w: f32, pub h: f32, pub size: f32, pub least: f32, pub lead: f32 = 1.2, pub lines: u64 = 12, pub accent: u8 = 0u8, pub swell: f32 = 1.0 }
 
 pub fn Block.h(b: Block) -> f32 { b.lines.len().to_f32() * b.size * b.lead }
 pub fn Block.count(b: Block) -> u64 {
@@ -550,12 +554,13 @@ priv fn wrap(all: Vec<Token>, space: f32, w: f32) -> Vec<Line> {
 /// The largest size at which `text` fits, with lines evened out. Fails instead of cutting text off.
 pub fn fit(name: str, text: str, f: Fit) -> Block needs { bloodshot.TextHost } fails { bloodshot.Error } {
     let all = tokens(text)
-    if all.is_empty() { return Block { lines: [], size: f.size, lead: f.lead, face: f.face, w: 0.0 } }
+    if all.is_empty() { return Block { lines: [], size: f.size, lead: f.lead, face: f.face, w: 0.0, accent: f.accent, swell: f.swell } }
     let size = f.size
     while size >= f.least - 0.01 {
         let widest: f32 = 0.0
         for i in 0..all.len() {
-            all[i].w = bloodshot.exact_advance(all[i].text, size, f.face)
+            let own = all[i].marked && f.accent != 0u8
+            all[i].w = bloodshot.exact_advance(all[i].text, if own { size * f.swell } else { size }, if own { f.accent } else { f.face })
             widest = std.f32.max(widest, all[i].w)
         }
         let space = bloodshot.exact_advance("n n", size, f.face) - bloodshot.exact_advance("nn", size, f.face)
@@ -572,7 +577,7 @@ pub fn fit(name: str, text: str, f: Fit) -> Block needs { bloodshot.TextHost } f
                 let even = wrap(all, space, hi + 0.1)
                 let w: f32 = 0.0
                 for l in even { w = std.f32.max(w, l.w) }
-                return Block { lines: even, size, lead: f.lead, face: f.face, w }
+                return Block { lines: even, size, lead: f.lead, face: f.face, w, accent: f.accent, swell: f.swell }
             }
         }
         size -= std.f32.max(0.5, size * 0.03)
@@ -586,11 +591,12 @@ pub fn outlines(name: str, text: Block) -> Vec<bloodshot.DisplayLine> needs { bl
     let shapes: Vec<bloodshot.DisplayLine> = []
     let rough: f32 = 1.0
     while true {
-        if rough > 4.0 { fail bad("$name has too many letters for its outlines; about 100 is the most. Use fewer or shorter words") }
+        if rough > 6.0 { fail bad("$name has too many letters for its outlines; about 100 is the most. Use fewer or shorter words") }
         shapes = []
         let count: u64 = 0
         for l in text.lines { for w in l.words {
-            let shape = bloodshot.DisplayLine.shape(w.text, bloodshot.DisplayFace { slot: text.face, size_pt: text.size, shape_scale: .Some(rough) })?
+            let own = w.marked && text.accent != 0u8
+            let shape = bloodshot.DisplayLine.shape(w.text, bloodshot.DisplayFace { slot: if own { text.accent } else { text.face }, size_pt: if own { text.size * text.swell } else { text.size }, shape_scale: .Some(rough) })?
             count += shape.layout.triangles.len()
             shapes.push(shape)
         } }
