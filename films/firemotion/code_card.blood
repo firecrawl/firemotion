@@ -35,10 +35,10 @@ pub fn code_card_film(s: CodeCardSet) -> bloodshot.Scene<CodeCard> needs { std.s
     if lines.len() > 16 { fail bad("code has ${lines.len()} lines; at most 16 fit") }
     let one = bloodshot.exact_advance("0000000000", 100.0, MONO) / 1000.0
     let inside = safe.w - 52.0
-    let size = std.f32.min(std.f32.min(30.0, inside / (widest.to_f32() * one)), (safe.h - 100.0) / (lines.len().to_f32() * 1.55))
+    let size = std.f32.min(std.f32.min(44.0, inside / (widest.to_f32() * one)), (safe.h - 100.0) / (lines.len().to_f32() * 1.55))
     if size < 12.0 { fail bad("code: the longest line has $widest characters, too many to read; break it up (about ${(inside / (12.0 * one)).to_u64()} fit)") }
     let title = fit("title", s.title, Fit { face: BOOK, w: safe.w - 140.0, h: 24.0, size: 15.0, least: 11.0, lines: 1 })?
-    let w = std.f32.max(widest.to_f32() * one * size + 52.0, safe.w * (if k.tall || k.square { 1.0 } else { 0.72 }))
+    let w = std.f32.max(widest.to_f32() * one * size + 52.0, safe.w * (if k.tall || k.square { 1.0 } else { 0.86 }))
     film(k, "Code card", CodeCard { k, lines, title, size, cell: one * size, w, end: at }, bloodshot.Geometry3D {}, [])?
 }
 
@@ -57,17 +57,20 @@ impl bloodshot.Painter for CodeCard {
         let t = t0 * k.pace(r.end)
         let safe = k.safe()
         let lead = r.size * 1.55
-        let h = r.lines.len().to_f32() * lead + 84.0
+        let h = std.f32.max(r.lines.len().to_f32() * lead + 92.0, if k.tall { 300.0 } else { 240.0 })
         let x = (k.w - r.w) / 2.0
         let y = safe.y + (safe.h - h) / 2.0
         let come = arrive(t, 0.0, 0.5)
         let ink = on_color(k.card)
         let quiet = hush(ink, k.card)
         v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-            k.ground(mut stage, mut v)
+            k.ground(mut stage, mut v, t0, 0.5, (y + h / 2.0) / k.h, 0.25 + 0.75 * flare(t, r.end - 0.1))
             k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform { ty: (1.0 - come) * 40.0, sx: 0.96 + 0.04 * come, sy: 0.96 + 0.04 * come, anchor_x: k.w / 2.0, anchor_y: k.h / 2.0, opacity: ui.clamp01(come * 1.5) })
-            let edge = fade(ink, 0.14)
-            let _ = bloodshot.draw_panel(mut v, "window", ui.Rect.new(x, y, r.w, h), bloodshot.PanelSpec { radius: if k.paper { 0.0 } else { 14.0 }, fill: k.card, border: edge, border_w: 1.0, shadow_alpha: 0.3 })
+            // The window hangs in space and slowly comes round to face the viewer.
+            let round = 1.0 - ease_move(t0 / (k.dur * 0.95)) * 0.75
+            if !k.paper { k.tilt(mut stage, ui.Rect.new(x, y, r.w, h), (if k.tall { 13.0 } else { 17.0 }) * round, -7.0 * round) }
+            let edge = bloodshot.mix_color(k.card, k.accent, 0.35 + 0.5 * flare(t, r.end - 0.1))
+            let _ = bloodshot.draw_panel(mut v, "window", ui.Rect.new(x, y, r.w, h), bloodshot.PanelSpec { radius: if k.paper { 0.0 } else { 14.0 }, fill: k.card, border: edge, border_w: 1.0, shadow_alpha: 0.6 })
             let _ = bloodshot.draw_panel(mut v, "rule", ui.Rect.new(x + 1.0, y + 40.0, r.w - 2.0, 1.0), bloodshot.PanelSpec { fill: edge })
             for i in 0..3 { let _ = bloodshot.draw_panel(mut v, "dot$i", ui.Rect.new(x + 18.0 + 18.0 * i.to_f32(), y + 15.0, 11.0, 11.0), bloodshot.PanelSpec { radius: 5.5, fill: fade(ink, 0.22) }) }
             r.title.draw(mut v, mut stage, "title", Setting { x: (k.w - r.title.w) / 2.0, y: y + 11.0, ink: quiet, mark: ink, t: 9.0 })

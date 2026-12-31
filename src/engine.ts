@@ -174,6 +174,13 @@ export async function render(
     folder,
     clear(settings) ? [".mov", ".webm"] : [".mp4", ".mov", ".webm"],
   );
+  // Stills and sheets come with warnings. A video that would have them is never made.
+  const faults = await check(preset, settings, folder);
+  if (faults.length > 0) {
+    throw new UserError(
+      `Not good enough to export: ${faults.join("; ")}. Look at a still, change settings and try again`,
+    );
+  }
   return make(preset, settings, folder, path, [
     "-o",
     path,

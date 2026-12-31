@@ -5,7 +5,7 @@ pub struct Screen3dSet { look: Look, image: str, device: str, from: f32, to: f32
 
 /// Settings shared by the 3D presets.
 pub fn bind_rays(mut p: bloodshot.FilmParams) -> u32 fails { bloodshot.Error } {
-    let q = pick(mut p, "quality", "draft", ["draft", "standard", "high"], "Rays per dot: 16, 48 or 128. Time grows with it")?
+    let q = pick(mut p, "quality", "standard", ["draft", "standard", "high"], "Rays per dot: 16, 48 or 128. Time grows with it")?
     if q == "draft" { 16u32 } else if q == "standard" { 48u32 } else { 128u32 }
 }
 
@@ -13,10 +13,10 @@ pub fn screen_3d_bind(mut p: bloodshot.FilmParams) -> Screen3dSet fails { bloods
     Screen3dSet {
         look: bind_look(mut p, Defaults { seconds: 3.0 })?
         image: words(mut p, "image", "", 1024, "Path to a PNG or JPEG. The device takes its shape. Empty uses the sample")?
-        device: pick(mut p, "device", "monitor", ["monitor", "phone", "panel"], "monitor has a stand; phone and panel float")?
-        from: amount(mut p, "from", -34.0, -70.0, 70.0, "Turn at the start, in degrees")?
-        to: amount(mut p, "to", 14.0, -70.0, 70.0, "Turn at the end, in degrees")?
-        closer: amount(mut p, "closer", 1.1, 0.6, 2.0, "How much closer the camera gets")?
+        device: pick(mut p, "device", "auto", ["auto", "monitor", "phone", "panel"], "monitor has a stand; phone and panel float. auto picks a phone for a tall picture")?
+        from: amount(mut p, "from", -48.0, -70.0, 70.0, "Turn at the start, in degrees")?
+        to: amount(mut p, "to", 12.0, -70.0, 70.0, "Turn at the end, in degrees")?
+        closer: amount(mut p, "closer", 1.22, 0.6, 2.0, "How much closer the camera gets")?
         rays: bind_rays(mut p)?
     }
 }
@@ -37,17 +37,18 @@ pub fn sky(k: Look) -> bloodshot.V3 { if luma(k.bg) > 0.18 { v3(k.bg.r * 1.15, k
 pub fn screen_3d_film(s: Screen3dSet) -> bloodshot.Scene<Screen3d> needs { std.sys.Env, std.sys.Fs } fails { bloodshot.Error } {
     let k = s.look
     if !k.backdrop { fail bad("background: 3D presets can't be see-through") }
-    let path = if s.image == "" { "${home()}/assets/sample.png" } else { s.image.clone() }
+    let path = if s.image == "" { if k.tall { "${home()}/assets/sample-phone.png" } else { "${home()}/assets/sample-screen.png" } } else { s.image.clone() }
     let a = aspect(path)?
     if a < 0.4 || a > 3.0 { fail bad("image: too long and thin for a screen; crop it to between 2:5 and 3:1") }
+    let device = if s.device != "auto" { s.device.clone() } else if a < 0.8 { "phone" } else { "monitor" }
     let g = bloodshot.Geometry3D {}
     let shot = g.encoded_image(std.sys.Fs.read(path) ?? [])?.clamp()
-    let h: f32 = std.f32.min(1.3, 1.75 / a)
+    let h: f32 = std.f32.min(if device == "phone" { 1.6 } else { 1.3 }, 1.75 / a)
     let w = h * a
-    let rim: f32 = if s.device == "phone" { 0.035 } else { 0.03 }
-    let body = if s.device == "phone" { bloodshot.Mesh3D.slab(v3(w + 2.0 * rim, h + 2.0 * rim, 0.07), 0.03) } else { bloodshot.Mesh3D.slab(v3(w + 2.0 * rim, h + 2.0 * rim, 0.05), 0.012) }
+    let rim: f32 = if device == "phone" { 0.03 } else { 0.03 }
+    let body = if device == "phone" { bloodshot.Mesh3D.slab(v3(w + 2.0 * rim, h + 2.0 * rim, 0.07), 0.03) } else { bloodshot.Mesh3D.slab(v3(w + 2.0 * rim, h + 2.0 * rim, 0.05), 0.012) }
     let rig = Screen3d {
-        k, s: Screen3dView { w, h, stand: s.device == "monitor", from: s.from, to: s.to, closer: s.closer, rays: s.rays }
+        k, s: Screen3dView { w, h, stand: device == "monitor", from: s.from, to: s.to, closer: s.closer, rays: s.rays }
         body: g.add(body), neck: g.add(bloodshot.Mesh3D.slab(v3(0.16, 0.56, 0.03), 0.008)), foot: g.add(bloodshot.Mesh3D.slab(v3(0.62, 0.03, 0.42), 0.01))
         card: g.add(bloodshot.Mesh3D.panel()), sweep: g.add(bloodshot.Mesh3D.cyclorama(30.0, 10.0, -5.0, 2.5, 10.0)), shot
     }
@@ -64,17 +65,17 @@ impl bloodshot.Painter for Screen3d {
             let mid = (if r.s.stand { 0.36 } else { 0.3 }) + r.s.h / 2.0
             // Stand far enough back for the whole device to fit the frame's shape.
             let tall = r.s.h + (if r.s.stand { 0.36 } else { 0.0 })
-            let need = std.f32.max(tall * 1.25, r.s.w * 1.22 * k.h / k.w) * r.s.closer
+            let need = std.f32.max(tall * 1.12, r.s.w * 1.12 * k.h / k.w) * r.s.closer
             let far = need * 2.45 / mix(1.0, r.s.closer, u)
             let drop = (if r.s.stand { 0.18 } else { 0.0 }) + (if k.tall { need * 0.05 } else { 0.0 })
             let lens = bloodshot.Camera3D.photograph(v3(0.0, mid + 0.18 - drop, far), v3(0.0, mid - drop, 0.0), far, 0.24, 0.5, 8.0)
             stage.scene3d.begin(lens, bloodshot.Trace3D { spp: r.s.rays, bounces: 5u32, sample_key: .Some(7u64), denoise_passes: 3u32, environment: sky(k), exposure: 1.0 })
-            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { log_contrast: 1.15 })
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { log_contrast: 1.22, bloom_threshold: 1.1, bloom_radius_px: 48.0, bloom_intensity: if luma(k.bg) > 0.18 { 0.0 } else { 0.16 }, star_intensity: 0.0, vignette: 0.2, grain: 0.008, grain_seed: 7u32 })
             let pose = bloodshot.Transform3D.at(v3(0.0, mid, 0.0)).yaw(turn)
             stage.scene3d.instance(r.body, pose, if r.s.stand { bloodshot.Material3D { albedo: v3(0.02, 0.02, 0.022), roughness: 0.35, clearcoat: 0.4, coat_roughness: 0.2 } } else { bloodshot.Material3D { albedo: v3(0.5, 0.51, 0.53), metallic: 1.0, roughness: 0.3 } })
             let face = pose.compose(bloodshot.Transform3D.at(v3(0.0, 0.0, if r.s.stand { 0.0262 } else { 0.0362 })).scaled(r.s.w, r.s.h, 1.0))
             stage.scene3d.instance(r.card, face, bloodshot.Material3D {
-                albedo: v3(0.004, 0.004, 0.005), roughness: 0.5, clearcoat: if luma(k.bg) > 0.18 { 0.25 } else { 1.0 }, coat_roughness: 0.03, emission: v3(1.8, 1.8, 1.8), emissive_map: r.shot
+                albedo: v3(0.004, 0.004, 0.005), roughness: 0.5, clearcoat: if luma(k.bg) > 0.18 { 0.25 } else { 1.0 }, coat_roughness: 0.03, emission: v3(1.35, 1.35, 1.35), emissive_map: r.shot
             })
             if r.s.stand {
                 let alu = bloodshot.Material3D { albedo: v3(0.6, 0.61, 0.63), metallic: 1.0, roughness: 0.28 }
@@ -85,6 +86,8 @@ impl bloodshot.Painter for Screen3d {
             let up = v3(0.0, 1.0, 0.0)
             stage.scene3d.area_light(r.card, v3(-2.6, 2.6, 2.2), v3(0.0, 0.7, 0.0), up, 0.7, 2.2, v3(46.0, 40.0, 32.0))
             stage.scene3d.area_light(r.card, v3(2.4, 2.4, -1.4), v3(0.0, 0.7, 0.0), up, 0.6, 2.2, v3(26.0, 34.0, 48.0))
+            // The accent colour washes the wall behind and rims the device.
+            stage.scene3d.area_light_onesided(r.card, v3(0.0, 0.9, -1.5), v3(0.0, 1.2, -5.0), up, 1.6, 0.9, v3(k.accent.r, k.accent.g * 1.3, k.accent.b).mul(if luma(k.bg) > 0.18 { 14.0 } else { 190.0 }))
         }
     }
 }

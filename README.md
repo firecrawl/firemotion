@@ -1,6 +1,6 @@
 # Firemotion
 
-Motion graphics for agents: 10 presets, 2D and 3D, landscape, vertical or square, used through a CLI or MCP. An agent changes settings, never code, so a new 2D video takes about a second. Built on [Bloodshot](https://github.com/anomalyco/bloodshot).
+Motion graphics for agents: 10 presets, 2D and 3D, landscape, vertical or square, used through a CLI or MCP. An agent changes settings, never code, so a new 2D video takes 1 to 3 seconds. Built on [Bloodshot](https://github.com/anomalyco/bloodshot).
 
 ```bash
 bun install
@@ -23,7 +23,7 @@ MCP, for any client that runs stdio servers:
 |---|---|
 | `headline` | Words arriving one by one, one phrase set apart |
 | `big-number` | One number rolling to its exact value |
-| `bar-chart` | Up to 8 amounts, one in the accent colour |
+| `bar-chart` | Up to 12 amounts (8 vertical), one in the accent colour |
 | `highlight` | A highlighter over a page of text |
 | `annotate` | A pen mark and label on a picture |
 | `code-card` | Commands typing themselves |
@@ -40,6 +40,19 @@ Where each idea comes from is in `docs/RESEARCH.md`.
 - A new preset is one file there, a line in `main.blood` and a line in `src/presets.ts`.
 - `bun test` checks every preset: readable in each shape and style, repeatable, clear errors.
 - `engine/bloodshot/` is a clone pinned to one commit (`src/engine.ts`), not part of this repo.
+
+## The bar for a preset
+
+Its defaults, and anything an agent can set, must look like a studio made it. A preset ships when:
+
+1. **One hero moment.** Something lands, and the light, sparks or camera answer it.
+2. **It never freezes.** The camera or the light moves until the last frame.
+3. **It fills the frame** in landscape, vertical and square, each with its own layout.
+4. **It has depth.** Use `Look.ground`, `Look.strike` and `Look.tilt` from `kit.blood`, never a flat fill.
+5. **Bad input is refused** with a sentence saying what to change, not drawn badly.
+6. **Someone looked** at a sheet in all three styles and would post it.
+
+`render` checks every frame first and refuses to export a video with unreadable, overlapping, cut-off or shimmering text.
 
 ## Limits
 

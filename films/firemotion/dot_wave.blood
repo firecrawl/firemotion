@@ -4,7 +4,9 @@ namespace bloodshot.firemotion
 pub struct DotWaveSet { look: Look, text: str, spacing: f32, speed: f32, rest: ui.Color }
 
 pub fn dot_wave_bind(mut p: bloodshot.FilmParams) -> DotWaveSet fails { bloodshot.Error } {
-    let look = bind_look(mut p, Defaults { seconds: 6.0 })?
+    let bound = bind_look(mut p, Defaults { seconds: 6.0 })?
+    // A push would break the loop.
+    let look = Look { push: 0.0, ..bound }
     DotWaveSet {
         look
         text: words(mut p, "text", "", 120, "Optional headline over the dots")?
@@ -35,7 +37,7 @@ impl bloodshot.Painter for DotWave {
         let words = r.text.count() > 0
         let mid_y = if words { safe.y + safe.h / 2.0 } else { k.h / 2.0 }
         v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-            k.ground(mut stage, mut v)
+            k.ground(mut stage, mut v, t)
             k.pose(mut stage, v, t, bloodshot.gpu.LayerTransform {})
             let cx = k.w / 2.0 + k.w * 0.27 * std.f32.sin(t * turns(0.18 * r.speed, k.dur))
             let cy = k.h / 2.0 + k.h * 0.2 * std.f32.cos(t * turns(0.27 * r.speed, k.dur))
@@ -57,7 +59,9 @@ impl bloodshot.Painter for DotWave {
                 }
                 let q = (0.06 + 0.4 * u) * r.gap * room
                 if q < 0.3 { continue }
-                let ink = bloodshot.mix_color(r.rest, k.accent, u)
+                // Crests burn hotter than the accent itself.
+                let top = ui.clamp01((u - 0.72) / 0.28)
+                let ink = bloodshot.mix_color(bloodshot.mix_color(r.rest, k.accent, u), if luma(k.bg) > 0.18 { bloodshot.mix_color(k.accent, k.ink, 0.6) } else { rgb(0xFFD49Au32) }, top * 0.75)
                 stage.light(ui.engine.quad(ui.Rect.new(x - q, y - q, 2.0 * q, 2.0 * q), ui.Rect.zero(), ui.engine.QUAD_RECT, 0u32, q, 0.0, ink, ink, 0.0, 0.0, 0.0, 1.0))
             } }
             if words {

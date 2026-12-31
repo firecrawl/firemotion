@@ -37,6 +37,19 @@ const likeness = (a: string, b: string) => {
   return Number(/average:([\d.]+)/.exec(out)?.[1]);
 };
 
+// Pixel in the middle of the winning bar, against the same spot before the bar has grown.
+const barColour = async (at: number) => {
+  const made = await still(
+    "bar-chart",
+    { camera: "still", accent: "#00FF00" },
+    `bar-${at}.png`,
+    at,
+    folder,
+  );
+  const crop = ["-vf", "crop=4:4:1690:930,scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"];
+  return Bun.spawnSync(["ffmpeg", "-v", "error", "-i", made.file, ...crop]).stdout;
+};
+
 group("every preset", () => {
   test.concurrent.each(names)("%s explains all its settings", async (name) => {
     const settings = await describe(name);
@@ -92,7 +105,13 @@ group("content", () => {
     // At rest, a rolled number must equal the same number that never rolled: compare late frames of two lengths.
     for (const value of ["007", "-3.50", "99.9%", "$1,204,000"]) {
       const at = (seconds: number, file: string) =>
-        still("big-number", { value, seconds, ending: "hold" }, file, seconds - 0.1, folder);
+        still(
+          "big-number",
+          { value, seconds, ending: "hold", camera: "still", background: false },
+          file,
+          seconds - 0.1,
+          folder,
+        );
       const [a, b] = await Promise.all([at(4, "n4.png"), at(8, "n8.png")]);
       expect(await hash(a.file)).toBe(await hash(b.file));
     }
@@ -107,6 +126,11 @@ group("content", () => {
     ]);
     // Going from the last frame to the first must be no bigger a step than any other.
     expect(likeness(last, first)).toBeGreaterThan(likeness(middle, next) - 1);
+  });
+
+  test("bars are drawn with the camera still too", async () => {
+    const [before, after] = await Promise.all([barColour(0), barColour(5)]);
+    expect((after[1] ?? 0) - (before[1] ?? 0)).toBeGreaterThan(100);
   });
 
   test("the largest allowed content still fits", async () => {
@@ -138,11 +162,31 @@ group("mistakes get an answer an agent can act on", () => {
     ["no bars", "bar-chart", { bars: [] }, /bar/i],
     ["value that is not a number", "bar-chart", { bars: [{ label: "A", value: "lots" }] }, /lots/],
     ["far too much text", "headline", { text: "word ".repeat(400) }, /240/],
+    [
+      "a headline with nothing marked",
+      "headline",
+      { text: "Nothing stands out here" },
+      /asterisks/,
+    ],
+    [
+      "a headline that marks everything",
+      "headline",
+      { text: "*Every single word is marked*" },
+      /mark fewer/,
+    ],
     ["nested settings", "headline", { text: { a: 1 } }, /text: expected/],
     ["see-through 3D", "logo-3d", { background: false }, /background/],
   ];
   test.concurrent.each(cases)("%s", async (name, preset, settings, expected) => {
     expect(await message(still(preset, settings, `bad-${name}.png`, 1, folder))).toMatch(expected);
+  });
+
+  test("a video that is hard to read is refused", async () => {
+    const hidden = { ink: "#141010", bg: "#0C0A0A" };
+    expect(await message(render("bar-chart", hidden, "refused.mp4", folder))).toMatch(
+      /Not good enough/,
+    );
+    expect(await Bun.file(join(folder, "refused.mp4")).exists()).toBe(false);
   });
 
   test("a see-through video needs a file type that can hold one", async () => {

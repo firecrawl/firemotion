@@ -201,10 +201,7 @@ impl bloodshot.Painter for PixelWord {
         let t0 = k.clock(sample)
         let t = t0 * k.pace(2.9)
         v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-            k.ground(mut stage, mut v)
-            if k.backdrop {
-                let _ = bloodshot.draw_panel(mut v, "floor", ui.Rect.new(0.0, r.floor + 4.0, k.w, k.h - r.floor - 4.0), bloodshot.PanelSpec { fill: bloodshot.mix_color(k.bg, k.ink, if luma(k.bg) > 0.18 { 0.12 } else { 0.01 }) })
-            }
+            k.ground(mut stage, mut v, t0, 0.5, mix(0.72, 0.46, ease_move((t - BUILD) / 0.8)), std.f32.max(flare(t, HIT), 0.7 * flare(t, BUILD + 0.95)))
             k.group(mut stage, v, t0, 1.0)
         }
         let flash = if t >= HIT { std.f32.exp(-12.0 * (t - HIT)) * 0.7 } else { 0.0 }

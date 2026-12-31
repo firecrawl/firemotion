@@ -22,8 +22,11 @@ pub fn highlight_film(s: HighlightSet) -> bloodshot.Scene<Highlight> needs { std
     let k = s.look
     let safe = k.safe()
     let inside = safe.w - (if k.tall || k.square { 64.0 } else { 150.0 })
-    let text = fit("text", s.text, Fit { face: k.head, w: inside, h: safe.h - 130.0, size: if k.tall || k.square { 36.0 } else { 42.0 }, least: 16.0, lead: 1.42, lines: 14 })?
+    let text = fit("text", s.text, Fit { face: k.head, w: inside, h: safe.h - 130.0, size: if k.tall || k.square { 44.0 } else { 50.0 }, least: 16.0, lead: 1.42, lines: 14 })?
     if text.runs(0.0, 0.0, 0.0).is_empty() { fail bad("text: put *asterisks* around the words to highlight") }
+    let marked: u64 = 0
+    for l in text.lines { for w in l.words { if w.marked { marked += 1 } } }
+    if marked * 10 > text.count() * 7 && text.count() > 6 { fail bad("text: most of the passage is highlighted, so nothing stands out; mark fewer words") }
     let source = fit("source", s.source, Fit { face: BOLD, w: inside, h: 24.0, size: 16.0, least: 12.0, lines: 1 })?
     film(k, "Highlight", Highlight { k, text, source, marker: s.marker, dim: s.dim, tilt: s.tilt, zoom: s.zoom }, bloodshot.Geometry3D {}, [])?
 }
@@ -54,12 +57,12 @@ impl bloodshot.Painter for Highlight {
         let dimmed = if r.dim { ui.clamp01((t - start) / 0.5) } else { 0.0 }
         let word = on_color(k.card)
         v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-            k.ground(mut stage, mut v)
+            k.ground(mut stage, mut v, t0, 0.42, 0.34, 0.5 * ui.clamp01((t - start) / long))
             k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform { rotate_deg: at.rotate_deg + 2.6, ..at })
             let sheet = bloodshot.PanelSpec { fill: bloodshot.mix_color(k.card, k.bg, 0.45), shadow_alpha: 0.12 }
             let _ = bloodshot.draw_panel(mut v, "under", ui.Rect.new(x + 5.0, y + 4.0, page_w, h), sheet)
             k.pose(mut stage, v, t0, at)
-            let _ = bloodshot.draw_panel(mut v, "page", ui.Rect.new(x, y, page_w, h), bloodshot.PanelSpec { fill: k.card, shadow_alpha: 0.28 })
+            let _ = bloodshot.draw_panel(mut v, "page", ui.Rect.new(x, y, page_w, h), bloodshot.PanelSpec { fill: k.card, shadow_alpha: 0.45 })
             k.pose(mut stage, v, t0, at)
             let from = start
             for i in 0..runs.len() {

@@ -5,7 +5,7 @@ export const PRESETS = {
   "big-number":
     "One number rolling up to its exact value, with a label. A single result or statistic.",
   "bar-chart":
-    "Bars growing to exact values with one in the accent colour. Comparing up to 8 amounts.",
+    "Bars growing to exact values with one in the accent colour. Comparing up to 12 amounts, 8 in vertical.",
   highlight:
     "A page of text with a highlighter running over the *marked words*. Quotes, documents, articles.",
   annotate: "A picture with a pen mark and a label on one spot. Screenshots, charts, maps, photos.",

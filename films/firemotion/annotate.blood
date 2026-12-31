@@ -4,7 +4,8 @@ namespace bloodshot.firemotion
 pub struct AnnotateSet { look: Look, image: str, x: f32, y: f32, w: f32, h: f32, mark: str, label: str, zoom: f32, pen: ui.Color }
 
 pub fn annotate_bind(mut p: bloodshot.FilmParams) -> AnnotateSet fails { bloodshot.Error } {
-    let look = bind_look(mut p, Defaults { seconds: 5.0, style: "paper" })?
+    // It has a camera move of its own.
+    let look = Look { push: 0.0, ..bind_look(mut p, Defaults { seconds: 5.0, style: "paper" })? }
     AnnotateSet {
         look
         image: words(mut p, "image", "", 1024, "Path to a PNG or JPEG. Empty uses the sample")?
@@ -38,6 +39,7 @@ priv fn hold(want: f32, inside: f32, size: f32, lo: f32, hi: f32) -> f32 {
     let b = hi - 16.0 - size + inside
     std.f32.max(std.f32.min(a, b), std.f32.min(std.f32.max(a, b), want))
 }
+priv fn inside(x: f32, y: f32, w: f32, h: f32, px: f32, py: f32) -> ui.canvas.Pt { at(std.f32.max(x, std.f32.min(x + w, px)), std.f32.max(y, std.f32.min(y + h, py))) }
 priv fn at(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
 
 impl bloodshot.Painter for Annotate {
@@ -62,10 +64,31 @@ impl bloodshot.Painter for Annotate {
         let gy = hold(mix(sy, middle, drift), (r.spot.y + r.spot.h / 2.0) * h * z, h * z, if k.tall { 100.0 } else { 0.0 }, if k.tall { 760.0 } else { k.h })
         let come = arrive(t, 0.0, 0.5)
         v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-            k.ground(mut stage, mut v)
+            k.ground(mut stage, mut v, t0, 0.5, 0.5, 0.6 * flare(t, 1.6))
             k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform { sx: z, sy: z, anchor_x: sx, anchor_y: sy, tx: gx - sx, ty: gy - sy, opacity: ui.clamp01(come * 1.6) })
             let _ = bloodshot.draw_panel(mut v, "frame", ui.Rect.new(x - 6.0, y - 6.0, w + 12.0, h + 12.0), bloodshot.PanelSpec { fill: rgb(0xFFFFFFu32), shadow_alpha: 0.3 })
             stage.image(1u32, ui.Rect.new(x, y, w, h), 1.0)
+            // The rest of the picture falls into shadow, so the eye goes to the spot.
+            let shade = 0.42 * ease_move((t - 1.0) / 0.6)
+            if shade > 0.0 {
+                k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform { sx: z, sy: z, anchor_x: sx, anchor_y: sy, tx: gx - sx, ty: gy - sy })
+                let ex = r.spot.w * w * 0.62 + 12.0
+                let ey = r.spot.h * h * 0.55 + 12.0
+                for i in 0..48 {
+                    let a0 = 6.2831853 * i.to_f32() / 48.0
+                    let a1 = 6.2831853 * (i + 1).to_f32() / 48.0
+                    for band in 0..2 {
+                        let r0: f32 = if band == 0 { 1.0 } else { 1.35 }
+                        let r1: f32 = if band == 0 { 1.35 } else { 60.0 }
+                        let c0 = fade(rgb(0x000000u32), if band == 0 { 0.0 } else { shade })
+                        let c1 = fade(rgb(0x000000u32), shade)
+                        stage.fill_quad_gradient([
+                            inside(x, y, w, h, sx + ex * r0 * std.f32.cos(a0), sy + ey * r0 * std.f32.sin(a0)), inside(x, y, w, h, sx + ex * r1 * std.f32.cos(a0), sy + ey * r1 * std.f32.sin(a0))
+                            inside(x, y, w, h, sx + ex * r1 * std.f32.cos(a1), sy + ey * r1 * std.f32.sin(a1)), inside(x, y, w, h, sx + ex * r0 * std.f32.cos(a1), sy + ey * r0 * std.f32.sin(a1))
+                        ], [c0, c1, c1, c0])
+                    }
+                }
+            }
             // Pen and label keep their own size whatever the zoom.
             k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform {})
             let bw = r.spot.w * w * z

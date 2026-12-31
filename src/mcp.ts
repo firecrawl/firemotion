@@ -37,7 +37,7 @@ export async function serve(): Promise<void> {
     { name: "firemotion", version: "0.1.0" },
     {
       instructions:
-        "Motion graphics from ready-made presets. list_presets, then describe_preset, then look at a sheet or still, change settings, and render_video last. Changing a setting never needs a rebuild: 2D renders in about a second, 3D takes seconds to minutes. Give file paths in full.",
+        "Motion graphics from ready-made presets. list_presets, then describe_preset, then look at a sheet or still, change settings, and render_video last. Changing a setting never needs a rebuild: 2D renders in 1 to 3 seconds, 3D takes seconds to minutes. Give file paths in full.",
     },
   );
   server.registerTool("list_presets", { description: "The presets and what each is for" }, () =>

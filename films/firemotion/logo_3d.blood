@@ -7,11 +7,11 @@ pub fn logo_3d_bind(mut p: bloodshot.FilmParams) -> Logo3dSet fails { bloodshot.
     Logo3dSet {
         look: bind_look(mut p, Defaults { seconds: 3.0 })?
         svg: words(mut p, "svg", "", 1024, "Path to an SVG with filled shapes. Empty uses the sample")?
-        color: tint(mut p, "color", rgb(0xFF6A1Au32), "One colour for the whole logo. The lighting shifts it a little")?
+        color: tint(mut p, "color", rgb(0xFF4A0Au32), "One colour for the whole logo. The lighting shifts it a little")?
         material: pick(mut p, "material", "gloss", ["gloss", "metal", "glass"], "What it is made of. glass takes longer")?
         depth: amount(mut p, "depth", 0.3, 0.05, 1.0, "How thick it is, against a height of about 1.6")?
-        from: amount(mut p, "from", -38.0, -180.0, 180.0, "Turn at the start, in degrees")?
-        to: amount(mut p, "to", 18.0, -180.0, 180.0, "Turn at the end, in degrees")?
+        from: amount(mut p, "from", -62.0, -180.0, 180.0, "Turn at the start, in degrees")?
+        to: amount(mut p, "to", 16.0, -180.0, 180.0, "Turn at the end, in degrees")?
         rays: bind_rays(mut p)?
     }
 }
@@ -25,7 +25,7 @@ pub struct Logo3d {
 pub fn logo_3d_film(s: Logo3dSet) -> bloodshot.Scene<Logo3d> needs { std.sys.Env, std.sys.Fs } fails { bloodshot.Error } {
     let k = s.look
     if !k.backdrop { fail bad("background: 3D presets can't be see-through") }
-    let path = if s.svg == "" { "${home()}/assets/sample.svg" } else { s.svg.clone() }
+    let path = if s.svg == "" { "${home()}/assets/firecrawl-flame.svg" } else { s.svg.clone() }
     let text = try { std.sys.Fs.read_text(path)? } catch { _ => fail bad("can't read the SVG $path") }
     let doc = bloodshot.parse_svg(text)?
     let vw = doc.view_box.width.to_f32()
@@ -52,24 +52,26 @@ impl bloodshot.Painter for Logo3d {
         v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
             let u = ease_move(t / (k.dur * 0.92))
             let mid = r.h / 2.0 + 0.05
-            let far = std.f32.max(r.h * 1.65, r.w * 1.35 * k.h / k.w) * 2.45 / mix(1.0, 1.06, u)
+            let far = std.f32.max(r.h * 1.2, r.w * 1.14 * k.h / k.w) * 2.45 / mix(0.86, 1.06, u)
             let lens = bloodshot.Camera3D.photograph(v3(0.0, mid + 0.25, far), v3(0.0, mid + 0.02, 0.0), far, 0.24, 0.5, 8.0)
             stage.scene3d.begin(lens, bloodshot.Trace3D { spp: r.rays, bounces: if r.glass { 12u32 } else { 5u32 }, sample_key: .Some(7u64), denoise_passes: 3u32, environment: sky(k), exposure: if luma(k.bg) > 0.18 { 1.0 } else { 1.9 } })
-            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { log_contrast: 1.15 })
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { log_contrast: 1.2, bloom_threshold: 1.1, bloom_radius_px: 60.0, bloom_intensity: if luma(k.bg) > 0.18 { 0.0 } else { 0.22 }, star_intensity: 0.0, vignette: 0.22, grain: 0.008, grain_seed: 7u32 })
             let tone = v3(r.color.r, r.color.g, r.color.b)
             let stuff = if r.glass {
                 // Light is soaked up in the colours the glass isn't.
                 bloodshot.Material3D { albedo: v3(1.0, 1.0, 1.0), roughness: 0.02, ior: 1.5, sigma_a: v3(1.6 * (1.0 - tone.x), 1.6 * (1.0 - tone.y), 1.6 * (1.0 - tone.z)) }
             } else if r.metal { bloodshot.Material3D { albedo: tone, metallic: 1.0, roughness: 0.24 } }
-            else { bloodshot.Material3D { albedo: tone, roughness: 0.4, clearcoat: 0.8, coat_roughness: 0.08 } }
+            else { bloodshot.Material3D { albedo: v3(tone.x, tone.y * 1.7, tone.z * 0.5), roughness: 0.34, clearcoat: 0.9, coat_roughness: 0.14 } }
             stage.scene3d.instance(r.logo, bloodshot.Transform3D.at(v3(0.0, mid, 0.0)).yaw(radians(mix(r.from, r.to, u))), stuff)
             stage.scene3d.instance(r.sweep, bloodshot.Transform3D {}, room(k))
             let up = v3(0.0, 1.0, 0.0)
+            // The key light travels, so a highlight runs across the faces as they turn.
             let aim = v3(0.0, 0.75, 0.0)
-            stage.scene3d.area_light(r.card, v3(-2.6, 2.6, 2.2), aim, up, 0.9, 2.4, v3(80.0, 72.0, 62.0).mul(if luma(k.bg) > 0.18 { 0.45 } else { 1.0 }))
+            stage.scene3d.area_light(r.card, v3(mix(-4.2, 1.6, u), 2.6, 2.4), aim, up, 0.5, 2.6, v3(80.0, 72.0, 62.0).mul(if luma(k.bg) > 0.18 { 0.45 } else { 1.0 }))
             stage.scene3d.area_light(r.card, v3(2.4, 2.4, -1.4), aim, up, 0.8, 2.4, v3(26.0, 34.0, 48.0))
             // Glass only shows what is behind it, so the wall there gets a pool of light.
             if r.glass && luma(k.bg) <= 0.18 { stage.scene3d.area_light_onesided(r.card, v3(0.0, 1.0, -1.7), v3(0.0, 1.1, -5.0), up, 0.7, 0.7, v3(70.0, 66.0, 60.0)) }
+            stage.scene3d.area_light_onesided(r.card, v3(0.0, 0.8, -1.5), v3(0.0, 1.2, -5.0), up, 1.5, 1.1, v3(r.color.r, r.color.g * 1.7, r.color.b).mul(if luma(k.bg) > 0.18 { 12.0 } else { 240.0 }))
             stage.scene3d.area_light(r.card, v3(3.0, 1.4, 3.2), aim, up, 1.6, 2.0, v3(9.0, 10.0, 12.0))
         }
     }

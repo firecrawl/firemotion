@@ -53,11 +53,11 @@ pub fn bar_chart_film(s: BarChartSet) -> bloodshot.Scene<BarChart> needs { std.s
     if s.layout == "columns" && !side_by_side { fail bad("layout: the labels are too long for columns; use rows") }
     let rows = s.layout == "rows" || (s.layout == "auto" && (!side_by_side || k.tall))
     if rows {
-        size = std.f32.min(21.0, 270.0 / n)
+        size = std.f32.min(24.0, 270.0 / n)
         while size > 13.0 && widest(bars, size, false) + widest(bars, size, true) > safe.w * 0.6 { size -= 0.5 }
         if widest(bars, size, false) + widest(bars, size, true) > safe.w * 0.68 { fail bad("bars: a label is too long to leave room for its bar; shorten it") }
     }
-    let title = fit("title", s.title, Fit { face: k.head, w: safe.w, h: if k.tall { 124.0 } else { 92.0 }, size: 42.0, least: 22.0, lead: 1.1, lines: 3 })?
+    let title = fit("title", s.title, Fit { face: k.head, w: safe.w, h: if k.tall { 150.0 } else { 112.0 }, size: if k.tall { 54.0 } else { 50.0 }, least: 22.0, lead: 1.08, lines: 3 })?
     let note = fit("note", s.note, Fit { face: BOOK, w: safe.w, h: 40.0, size: 17.0, least: 13.0, lines: 2 })?
     let label_ws: Vec<f32> = []
     for b in bars { label_ws.push(bloodshot.exact_advance(b.label, size, BOOK)) }
@@ -76,7 +76,8 @@ impl bloodshot.Painter for BarChart {
         let t = t0 * k.pace(1.7 + 0.08 * n)
         let safe = k.safe()
         v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-            k.ground(mut stage, mut v)
+            let peak: f32 = 0.5 + 0.08 * (n - 1.0) + 0.75
+            k.ground(mut stage, mut v, t0, if r.rows { 0.7 } else { 0.8 }, if r.rows { 0.62 } else { 0.5 }, 0.8 * flare(t, peak))
             k.group(mut stage, v, t0, 1.0)
             r.title.draw(mut v, mut stage, "title", Setting { x: safe.x, y: safe.y, ink: k.ink, mark: k.accent, t, each: 0.03, stepped: k.stepped })
             r.note.draw(mut v, mut stage, "note", Setting { x: safe.x, y: safe.y + r.title.h() + 6.0, ink: k.soft, mark: k.accent, t, at: 0.25, stepped: k.stepped })
@@ -84,10 +85,11 @@ impl bloodshot.Painter for BarChart {
             let top = safe.y + head
             let floor = safe.y + safe.h - (if r.rows { 0.0 } else { r.size * 1.7 })
             let radius: f32 = if k.paper { 0.0 } else { 6.0 }
-            let quiet = bloodshot.mix_color(k.bg, k.ink, if luma(k.bg) > 0.18 { 0.42 } else { 0.2 })
+            let quiet = bloodshot.mix_color(k.bg, k.ink, if luma(k.bg) > 0.18 { 0.42 } else { 0.13 })
             if !r.rows {
                 let _ = bloodshot.draw_panel(mut v, "axis", ui.Rect.new(safe.x, floor, safe.w * arrive(t, 0.2, 0.6), 1.5), bloodshot.PanelSpec { fill: quiet })
             }
+            let mark = ui.Rect.zero()
             for i in 0..r.bars.len() {
                 let b = r.bars[i]
                 let at = 0.5 + 0.08 * i.to_f32()
@@ -106,6 +108,7 @@ impl bloodshot.Painter for BarChart {
                     let ty = y + slot / 2.0 - r.size * 0.62
                     put(mut v, mut stage, "label$i", b.label, safe.x + r.label_w - r.label_ws[i], ty, r.size, BOOK, ink)
                     if g > 0.0 { let _ = bloodshot.draw_panel(mut v, "bar$i", ui.Rect.new(x, y + (slot - thick) / 2.0, w, thick), spec) }
+                    if r.hot[i] { mark = ui.Rect.new(x, y + (slot - thick) / 2.0, w, thick) }
                     put(mut v, mut stage, "value$i", value, x + w + 10.0, ty, r.size, BOLD, ink)
                 } else {
                     let slot = safe.w / n
@@ -113,9 +116,23 @@ impl bloodshot.Painter for BarChart {
                     let x = safe.x + slot * i.to_f32()
                     let h = std.f32.max(2.0, (floor - top - r.size * 1.5) * share)
                     if g > 0.0 { let _ = bloodshot.draw_panel(mut v, "bar$i", ui.Rect.new(x + (slot - thick) / 2.0, floor - h, thick, h), spec) }
+                    if r.hot[i] { mark = ui.Rect.new(x + (slot - thick) / 2.0, floor - h, thick, h) }
                     put(mut v, mut stage, "value$i", value, x + (slot - r.value_ws[i]) / 2.0, floor - h - r.size * 1.4, r.size, BOLD, ink)
                     put(mut v, mut stage, "label$i", b.label, x + (slot - r.label_ws[i]) / 2.0, floor + r.size * 0.45, r.size, BOOK, ink)
                 }
+            }
+            // The winner heats up towards its end, then throws sparks as it lands.
+            if mark.w > 0.0 && mark.h > 0.0 && r.hot.len() > 1 {
+                k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform {})
+                let inset = if k.paper { 0.0 } else { 2.0 }
+                let hot = if luma(k.bg) > 0.18 { bloodshot.mix_color(k.accent, rgb(0x000000u32), 0.25) } else { rgb(0xFFC27Au32) }
+                let clear = fade(k.accent, 0.0)
+                let b = ui.Rect.new(mark.x + inset, mark.y + inset, std.f32.max(0.0, mark.w - 2.0 * inset), std.f32.max(0.0, mark.h - 2.0 * inset))
+                let c = [ui.canvas.Pt { x: b.x, y: b.y }, ui.canvas.Pt { x: b.right(), y: b.y }, ui.canvas.Pt { x: b.right(), y: b.bottom() }, ui.canvas.Pt { x: b.x, y: b.bottom() }]
+                if r.rows { stage.fill_quad_gradient(c, [clear, hot, hot, clear]) } else { stage.fill_quad_gradient(c, [hot, hot, clear, clear]) }
+                let tip_x = if r.rows { mark.right() } else { mark.x + mark.w / 2.0 }
+                let tip_y = if r.rows { mark.y + mark.h / 2.0 } else { mark.y }
+                k.strike(mut stage, t - peak, tip_x, tip_y, 26.0, 20.0, 11u32)
             }
         }
     }
