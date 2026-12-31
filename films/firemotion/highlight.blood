@@ -1,0 +1,80 @@
+/// A page with a passage on it. A highlighter runs over the words that matter while the camera moves in.
+namespace bloodshot.firemotion
+
+pub struct HighlightSet { look: Look, text: str, source: str, marker: ui.Color, dim: bool, tilt: f32, zoom: f32 }
+
+pub fn highlight_bind(mut p: bloodshot.FilmParams) -> HighlightSet fails { bloodshot.Error } {
+    HighlightSet {
+        look: bind_look(mut p, Defaults { seconds: 6.0, style: "paper", font: "serif" })?
+        text: words(mut p, "text", "Markup guides the viewer's eye. *A highlighter is a small tip, so use it on small text* and move it at reading speed.", 700, "The passage. Put *asterisks* around the words to highlight")?
+        source: words(mut p, "source", "", 120, "Where it is from, printed at the top of the page")?
+        marker: tint(mut p, "marker", rgb(0xFFDD3Cu32), "Highlighter colour")?
+        dim: flag(mut p, "dim", true, "Fade the other words once highlighting starts")?
+        tilt: amount(mut p, "tilt", -1.2, -6.0, 6.0, "How far the page is turned, in degrees")?
+        zoom: amount(mut p, "zoom", 1.07, 1.0, 1.4, "How much closer the camera gets")?
+    }
+}
+
+pub struct Highlight { priv k: Look, priv text: Block, priv source: Block, priv marker: ui.Color, priv dim: bool, priv tilt: f32, priv zoom: f32 }
+
+pub fn highlight_film(s: HighlightSet) -> bloodshot.Scene<Highlight> needs { std.sys.Env, bloodshot.TextHost } fails { bloodshot.Error } {
+    load_fonts()?
+    let k = s.look
+    let safe = k.safe()
+    let inside = safe.w - (if k.tall || k.square { 64.0 } else { 150.0 })
+    let text = fit("text", s.text, Fit { face: k.head, w: inside, h: safe.h - 130.0, size: if k.tall || k.square { 36.0 } else { 42.0 }, least: 16.0, lead: 1.42, lines: 14 })?
+    if text.runs(0.0, 0.0, 0.0).is_empty() { fail bad("text: put *asterisks* around the words to highlight") }
+    let source = fit("source", s.source, Fit { face: BOLD, w: inside, h: 24.0, size: 16.0, least: 12.0, lines: 1 })?
+    film(k, "Highlight", Highlight { k, text, source, marker: s.marker, dim: s.dim, tilt: s.tilt, zoom: s.zoom }, bloodshot.Geometry3D {}, [])?
+}
+
+impl bloodshot.Painter for Highlight {
+    fn draw(r: Highlight, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        let k = r.k
+        let t0 = k.clock(sample)
+        let runs = r.text.runs(0.0, 0.0, 0.0)
+        // About 38 characters a second: quick, but the eye can follow it.
+        let long: f32 = 0.0
+        for b in runs { long += 0.12 + b.chars.to_f32() / 38.0 }
+        let t = t0 * k.pace(1.1 + long)
+        let safe = k.safe()
+        let pad: f32 = if k.tall || k.square { 30.0 } else { 56.0 }
+        let head = if r.source.count() > 0 { r.source.h() + 18.0 } else { 0.0 }
+        let w = r.text.w + 2.0 * pad
+        let page_w = std.f32.max(w, std.f32.min(safe.w, 420.0))
+        let h = r.text.h() + head + 2.0 * pad * 0.85
+        let x = (k.w - page_w) / 2.0
+        let y = safe.y + (safe.h - h) / 2.0
+        let tx = x + (page_w - r.text.w) / 2.0
+        let ty = y + pad * 0.85 + head
+        let come = arrive(t, 0.0, 0.8)
+        let lens = 1.0 + (r.zoom - 1.0) * ease_move(t0 / (k.dur * 0.9))
+        let at = bloodshot.gpu.LayerTransform { sx: lens, sy: lens, anchor_x: k.w / 2.0, anchor_y: y + h / 2.0, ty: (1.0 - come) * k.h * 0.16, rotate_deg: r.tilt - (1.0 - come) * 5.0, opacity: ui.clamp01(come * 2.0) }
+        let start: f32 = 0.9
+        let dimmed = if r.dim { ui.clamp01((t - start) / 0.5) } else { 0.0 }
+        let word = on_color(k.card)
+        v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            k.ground(mut stage, mut v)
+            k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform { rotate_deg: at.rotate_deg + 2.6, ..at })
+            let sheet = bloodshot.PanelSpec { fill: bloodshot.mix_color(k.card, k.bg, 0.45), shadow_alpha: 0.12 }
+            let _ = bloodshot.draw_panel(mut v, "under", ui.Rect.new(x + 5.0, y + 4.0, page_w, h), sheet)
+            k.pose(mut stage, v, t0, at)
+            let _ = bloodshot.draw_panel(mut v, "page", ui.Rect.new(x, y, page_w, h), bloodshot.PanelSpec { fill: k.card, shadow_alpha: 0.28 })
+            k.pose(mut stage, v, t0, at)
+            let from = start
+            for i in 0..runs.len() {
+                let b = runs[i].box
+                let need = 0.12 + runs[i].chars.to_f32() / 38.0
+                let seed = i.to_u32() * 17u32 + (if k.stepped { boil(t0) } else { 0u32 })
+                let s = r.text.size
+                swipe(mut stage, ui.Rect.new(tx + b.x - s * 0.12, ty + b.y + s * 0.18, b.w + s * 0.24, s * 1.1), (t - from) / need, s * 0.035, r.marker, seed)
+                from += need
+            }
+            k.pose(mut stage, v, t0, at)
+            r.source.draw(mut v, mut stage, "source", Setting { x: tx, y: y + pad * 0.85, ink: hush(word, k.card), mark: word, t: 9.0 })
+            r.text.draw(mut v, mut stage, "text", Setting { x: tx, y: ty, ink: bloodshot.mix_color(word, k.card, (if luma(k.card) > 0.18 { 0.34 } else { 0.7 }) * dimmed), mark: if dimmed > 0.0 || !r.dim { marked_ink(word, r.marker, (t - start) / long) } else { word }, t: 9.0 })
+        }
+    }
+}
+/// The words stay readable when the highlighter is darker or lighter than expected.
+priv fn marked_ink(word: ui.Color, marker: ui.Color, k: f32) -> ui.Color { bloodshot.mix_color(word, on_color(marker), ui.clamp01(k)) }

@@ -1,0 +1,122 @@
+/// Bars that grow to exact values, one of them in the accent colour. From Beacon's `bars2d` and `planets`.
+namespace bloodshot.firemotion
+
+pub struct BarChartSet { look: Look, title: str, note: str, bars: str, highlight: str, layout: str }
+
+pub fn bar_chart_bind(mut p: bloodshot.FilmParams) -> BarChartSet fails { bloodshot.Error } {
+    BarChartSet {
+        look: bind_look(mut p, Defaults { seconds: 6.0 })?
+        title: words(mut p, "title", "How big are the planets?", 160, "What the chart says")?
+        note: words(mut p, "note", "Diameter, thousand km", 160, "Small line under the title: the unit, the source, or Illustrative data")?
+        bars: words(mut p, "bars", "Mercury: 4.9; Mars: 6.8; Venus: 12.1; Earth: 12.8; Neptune: 49.5; Uranus: 51.1; Saturn: 120.5; Jupiter: 143.0", 1500, "Label: value, split by ; or new lines. Up to 12 (8 vertical). Values are shown exactly as written")?
+        highlight: words(mut p, "highlight", "", 80, "Label of the bar in the accent colour. Empty picks the biggest, all colours every bar")?
+        layout: pick(mut p, "layout", "auto", ["auto", "columns", "rows"], "auto uses columns when they fit and rows otherwise")?
+    }
+}
+
+pub struct BarChart {
+    priv k: Look, priv title: Block, priv note: Block, priv bars: Vec<Item>, priv hot: Vec<bool>, priv top: f64
+    priv rows: bool, priv size: f32, priv label_w: f32, priv value_w: f32, priv label_ws: Vec<f32>, priv value_ws: Vec<f32>
+}
+
+priv fn widest(bars: Vec<Item>, size: f32, values: bool) -> f32 needs { bloodshot.TextHost } {
+    let w: f32 = 0.0
+    for b in bars { w = std.f32.max(w, bloodshot.exact_advance(if values { b.fig.raw } else { b.label }, size, if values { BOLD } else { BOOK })) }
+    w
+}
+
+pub fn bar_chart_film(s: BarChartSet) -> bloodshot.Scene<BarChart> needs { std.sys.Env, bloodshot.TextHost } fails { bloodshot.Error } {
+    load_fonts()?
+    let k = s.look
+    let safe = k.safe()
+    let bars = items("bars", s.bars, if k.tall { 8 } else { 12 })?
+    let n = bars.len().to_f32()
+    let top: f64 = 0.0
+    let best: u64 = 0
+    for i in 0..bars.len() {
+        if bars[i].fig.value < 0.0 { fail bad("bars: ${bars[i].label} is negative; bars start at zero, so this chart can't show it") }
+        if bars[i].fig.value > top { top = bars[i].fig.value; best = i }
+    }
+    let hot: Vec<bool> = []
+    let found = false
+    for i in 0..bars.len() {
+        let h = s.highlight == "all" || (s.highlight == "" && i == best) || (s.highlight != "" && bars[i].label == s.highlight)
+        if h { found = true }
+        hot.push(h)
+    }
+    if !found { fail bad("highlight: no bar is called \"${s.highlight}\"") }
+    // Columns need every label and value to sit side by side.
+    let slot = safe.w / n
+    let size: f32 = 19.0
+    while size > 13.0 && std.f32.max(widest(bars, size, false), widest(bars, size, true)) > slot - 8.0 { size -= 0.5 }
+    let side_by_side = std.f32.max(widest(bars, size, false), widest(bars, size, true)) <= slot - 8.0
+    if s.layout == "columns" && !side_by_side { fail bad("layout: the labels are too long for columns; use rows") }
+    let rows = s.layout == "rows" || (s.layout == "auto" && (!side_by_side || k.tall))
+    if rows {
+        size = std.f32.min(21.0, 270.0 / n)
+        while size > 13.0 && widest(bars, size, false) + widest(bars, size, true) > safe.w * 0.6 { size -= 0.5 }
+        if widest(bars, size, false) + widest(bars, size, true) > safe.w * 0.68 { fail bad("bars: a label is too long to leave room for its bar; shorten it") }
+    }
+    let title = fit("title", s.title, Fit { face: k.head, w: safe.w, h: if k.tall { 124.0 } else { 92.0 }, size: 42.0, least: 22.0, lead: 1.1, lines: 3 })?
+    let note = fit("note", s.note, Fit { face: BOOK, w: safe.w, h: 40.0, size: 17.0, least: 13.0, lines: 2 })?
+    let label_ws: Vec<f32> = []
+    for b in bars { label_ws.push(bloodshot.exact_advance(b.label, size, BOOK)) }
+    let value_ws: Vec<f32> = []
+    for b in bars { value_ws.push(bloodshot.exact_advance(b.fig.raw, size, BOLD)) }
+    let label_w = widest(bars, size, false)
+    let value_w = widest(bars, size, true)
+    film(k, "Bar chart", BarChart { k, title, note, bars, hot, top: if top > 0.0 { top } else { 1.0 }, rows, size, label_w, value_w, label_ws, value_ws }, bloodshot.Geometry3D {}, [])?
+}
+
+impl bloodshot.Painter for BarChart {
+    fn draw(r: BarChart, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        let k = r.k
+        let t0 = k.clock(sample)
+        let n = r.bars.len().to_f32()
+        let t = t0 * k.pace(1.7 + 0.08 * n)
+        let safe = k.safe()
+        v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            k.ground(mut stage, mut v)
+            k.group(mut stage, v, t0, 1.0)
+            r.title.draw(mut v, mut stage, "title", Setting { x: safe.x, y: safe.y, ink: k.ink, mark: k.accent, t, each: 0.03, stepped: k.stepped })
+            r.note.draw(mut v, mut stage, "note", Setting { x: safe.x, y: safe.y + r.title.h() + 6.0, ink: k.soft, mark: k.accent, t, at: 0.25, stepped: k.stepped })
+            let head = r.title.h() + (if r.note.count() > 0 { r.note.h() + 12.0 } else { 0.0 }) + 24.0
+            let top = safe.y + head
+            let floor = safe.y + safe.h - (if r.rows { 0.0 } else { r.size * 1.7 })
+            let radius: f32 = if k.paper { 0.0 } else { 6.0 }
+            let quiet = bloodshot.mix_color(k.bg, k.ink, if luma(k.bg) > 0.18 { 0.42 } else { 0.2 })
+            if !r.rows {
+                let _ = bloodshot.draw_panel(mut v, "axis", ui.Rect.new(safe.x, floor, safe.w * arrive(t, 0.2, 0.6), 1.5), bloodshot.PanelSpec { fill: quiet })
+            }
+            for i in 0..r.bars.len() {
+                let b = r.bars[i]
+                let at = 0.5 + 0.08 * i.to_f32()
+                let g = arrive(t, at, 1.1)
+                let share = (b.fig.value / r.top).to_f32() * g
+                let spec = bloodshot.PanelSpec { radius, fill: if r.hot[i] { k.accent } else { quiet } }
+                let seen = if k.stepped { if t >= at { 1.0 } else { 0.0 } } else { arrive(t, at, 0.3) }
+                let value = b.fig.shown(g)
+                let ink = fade(if r.hot[i] { k.ink } else { k.soft }, seen)
+                if r.rows {
+                    let slot = (floor - top) / n
+                    let y = top + slot * i.to_f32()
+                    let thick = std.f32.min(slot * 0.66, 44.0)
+                    let x = safe.x + r.label_w + 14.0
+                    let w = std.f32.max(2.0, (safe.w - r.label_w - r.value_w - 26.0) * share)
+                    let ty = y + slot / 2.0 - r.size * 0.62
+                    put(mut v, mut stage, "label$i", b.label, safe.x + r.label_w - r.label_ws[i], ty, r.size, BOOK, ink)
+                    if g > 0.0 { let _ = bloodshot.draw_panel(mut v, "bar$i", ui.Rect.new(x, y + (slot - thick) / 2.0, w, thick), spec) }
+                    put(mut v, mut stage, "value$i", value, x + w + 10.0, ty, r.size, BOLD, ink)
+                } else {
+                    let slot = safe.w / n
+                    let thick = std.f32.min(slot * 0.66, 110.0)
+                    let x = safe.x + slot * i.to_f32()
+                    let h = std.f32.max(2.0, (floor - top - r.size * 1.5) * share)
+                    if g > 0.0 { let _ = bloodshot.draw_panel(mut v, "bar$i", ui.Rect.new(x + (slot - thick) / 2.0, floor - h, thick, h), spec) }
+                    put(mut v, mut stage, "value$i", value, x + (slot - r.value_ws[i]) / 2.0, floor - h - r.size * 1.4, r.size, BOLD, ink)
+                    put(mut v, mut stage, "label$i", b.label, x + (slot - r.label_ws[i]) / 2.0, floor + r.size * 0.45, r.size, BOOK, ink)
+                }
+            }
+        }
+    }
+}

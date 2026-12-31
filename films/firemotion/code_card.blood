@@ -1,0 +1,109 @@
+/// A terminal or editor window. Commands type themselves and their output appears at once.
+namespace bloodshot.firemotion
+
+pub struct CodeCardSet { look: Look, code: str, title: str, typing: str }
+
+pub fn code_card_bind(mut p: bloodshot.FilmParams) -> CodeCardSet fails { bloodshot.Error } {
+    CodeCardSet {
+        look: bind_look(mut p, Defaults { seconds: 6.0 })?
+        code: words(mut p, "code", "$ firemotion render bar-chart\n# 180 frames\n✓ out/bar-chart.mp4", 1600, "Up to 16 lines. Lines starting with $ or > are typed, # lines are quiet, ✓ lines use the accent colour")?
+        title: words(mut p, "title", "Terminal", 60, "Name on the window")?
+        typing: pick(mut p, "typing", "commands", ["commands", "all", "none"], "Which lines are typed")?
+    }
+}
+
+pub struct CodeLine { priv text: str, priv typed: bool, priv at: f32, priv long: f32 }
+pub struct CodeCard { priv k: Look, priv lines: Vec<CodeLine>, priv title: Block, priv size: f32, priv cell: f32, priv w: f32, priv end: f32 }
+
+pub fn code_card_film(s: CodeCardSet) -> bloodshot.Scene<CodeCard> needs { std.sys.Env, bloodshot.TextHost } fails { bloodshot.Error } {
+    load_fonts()?
+    let k = s.look
+    let safe = k.safe()
+    let lines: Vec<CodeLine> = []
+    let at: f32 = 0.55
+    let widest: u64 = 0
+    for raw in s.code.replace("\\n", "\n").replace("\t", "    ").split("\n") {
+        let n: u64 = 0
+        for _c in raw.chars() { n += 1 }
+        if n > widest { widest = n }
+        let typed = n > 0 && (s.typing == "all" || (s.typing == "commands" && (raw.starts_with("$") || raw.starts_with(">"))))
+        let long = if typed { n.to_f32() / 26.0 } else { 0.0 }
+        lines.push(CodeLine { text: raw.clone(), typed, at, long })
+        at += if typed { long + 0.35 } else { 0.12 }
+    }
+    if widest == 0 { fail bad("code is empty") }
+    if lines.len() > 16 { fail bad("code has ${lines.len()} lines; at most 16 fit") }
+    let one = bloodshot.exact_advance("0000000000", 100.0, MONO) / 1000.0
+    let inside = safe.w - 52.0
+    let size = std.f32.min(std.f32.min(30.0, inside / (widest.to_f32() * one)), (safe.h - 100.0) / (lines.len().to_f32() * 1.55))
+    if size < 12.0 { fail bad("code: the longest line has $widest characters, too many to read; break it up (about ${(inside / (12.0 * one)).to_u64()} fit)") }
+    let title = fit("title", s.title, Fit { face: BOOK, w: safe.w - 140.0, h: 24.0, size: 15.0, least: 11.0, lines: 1 })?
+    let w = std.f32.max(widest.to_f32() * one * size + 52.0, safe.w * (if k.tall || k.square { 1.0 } else { 0.72 }))
+    film(k, "Code card", CodeCard { k, lines, title, size, cell: one * size, w, end: at }, bloodshot.Geometry3D {}, [])?
+}
+
+/// The first `n` characters.
+priv fn first(s: str, n: u64) -> str {
+    let i: u64 = 0
+    let left = n
+    while i < s.len && left > 0 { i = s.next_grapheme(i); left -= 1 }
+    s[0..i].clone()
+}
+
+impl bloodshot.Painter for CodeCard {
+    fn draw(r: CodeCard, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        let k = r.k
+        let t0 = k.clock(sample)
+        let t = t0 * k.pace(r.end)
+        let safe = k.safe()
+        let lead = r.size * 1.55
+        let h = r.lines.len().to_f32() * lead + 84.0
+        let x = (k.w - r.w) / 2.0
+        let y = safe.y + (safe.h - h) / 2.0
+        let come = arrive(t, 0.0, 0.5)
+        let ink = on_color(k.card)
+        let quiet = hush(ink, k.card)
+        v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            k.ground(mut stage, mut v)
+            k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform { ty: (1.0 - come) * 40.0, sx: 0.96 + 0.04 * come, sy: 0.96 + 0.04 * come, anchor_x: k.w / 2.0, anchor_y: k.h / 2.0, opacity: ui.clamp01(come * 1.5) })
+            let edge = fade(ink, 0.14)
+            let _ = bloodshot.draw_panel(mut v, "window", ui.Rect.new(x, y, r.w, h), bloodshot.PanelSpec { radius: if k.paper { 0.0 } else { 14.0 }, fill: k.card, border: edge, border_w: 1.0, shadow_alpha: 0.3 })
+            let _ = bloodshot.draw_panel(mut v, "rule", ui.Rect.new(x + 1.0, y + 40.0, r.w - 2.0, 1.0), bloodshot.PanelSpec { fill: edge })
+            for i in 0..3 { let _ = bloodshot.draw_panel(mut v, "dot$i", ui.Rect.new(x + 18.0 + 18.0 * i.to_f32(), y + 15.0, 11.0, 11.0), bloodshot.PanelSpec { radius: 5.5, fill: fade(ink, 0.22) }) }
+            r.title.draw(mut v, mut stage, "title", Setting { x: (k.w - r.title.w) / 2.0, y: y + 11.0, ink: quiet, mark: ink, t: 9.0 })
+            let caret_x = x + 26.0
+            let caret_y = y + 58.0
+            let row: u64 = 0
+            for i in 0..r.lines.len() {
+                let l = r.lines[i]
+                if t < l.at { break }
+                let ly = y + 58.0 + i.to_f32() * lead
+                let n: u64 = 0
+                for _c in l.text.chars() { n += 1 }
+                let shown = if l.typed { std.num.min<u64>(n, ((t - l.at) * 26.0).to_u64()) } else { n }
+                let command = l.text.starts_with("$") || l.text.starts_with(">")
+                let tone = if l.text.starts_with("#") { quiet } else if l.text.starts_with("✓") { readable(k.accent, k.card) } else { ink }
+                if command && shown > 0 {
+                    put(mut v, mut stage, "sign$i", l.text[0..1], x + 26.0, ly, r.size, MONO, readable(k.accent, k.card))
+                    if shown > 1 { put(mut v, mut stage, "line$i", first(l.text, shown)[1..].trim(), x + 26.0 + 2.0 * r.cell, ly, r.size, MONO, tone) }
+                } else if shown > 0 {
+                    let lean: u64 = 0
+                    while lean < l.text.len && l.text.byte(lean) == 32u8 { lean += 1 }
+                    if shown > lean { put(mut v, mut stage, "line$i", first(l.text, shown)[lean..], x + 26.0 + lean.to_f32() * r.cell, ly, r.size, MONO, tone) }
+                }
+                caret_x = x + 27.0 + shown.to_f32() * r.cell
+                caret_y = ly
+                row = i
+            }
+            let blink = t - std.f32.floor(t / 1.06) * 1.06 < 0.53 || t < r.end
+            if t > 0.45 && blink { let _ = bloodshot.draw_panel(mut v, "caret$row", ui.Rect.new(caret_x, caret_y + r.size * 0.1, r.cell * 0.9, r.size * 1.12), bloodshot.PanelSpec { fill: readable(k.accent, k.card) }) }
+        }
+    }
+}
+/// `c`, moved towards the text colour when it is too close to `over` to read.
+pub fn readable(c: ui.Color, over: ui.Color) -> ui.Color {
+    let a = luma(c) + 0.05
+    let b = luma(over) + 0.05
+    let ratio = if a > b { a / b } else { b / a }
+    if ratio >= 3.0 { c } else { bloodshot.mix_color(c, on_color(over), 0.55) }
+}

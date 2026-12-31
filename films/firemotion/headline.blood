@@ -1,0 +1,71 @@
+/// A headline whose words arrive one by one, with one phrase set apart.
+namespace bloodshot.firemotion
+
+pub struct HeadlineSet { look: Look, text: str, kicker: str, sub: str, align: str, mark: str }
+
+pub fn headline_bind(mut p: bloodshot.FilmParams) -> HeadlineSet fails { bloodshot.Error } {
+    HeadlineSet {
+        look: bind_look(mut p, Defaults { seconds: 4.0 })?
+        text: words(mut p, "text", "Change one setting. See it in *under a second*.", 240, "The headline. *Asterisks* set a phrase apart; \\n starts a new line")?
+        kicker: words(mut p, "kicker", "", 60, "Small line above")?
+        sub: words(mut p, "sub", "", 200, "Smaller line below")?
+        align: pick(mut p, "align", "left", ["left", "center"], "Text alignment")?
+        mark: pick(mut p, "mark", "label", ["label", "color", "underline"], "How the *phrase* is set apart: a filled box, the accent colour, or a pen line")?
+    }
+}
+
+pub struct Headline { priv k: Look, priv text: Block, priv kicker: Block, priv sub: Block, priv align: f32, priv mark: str }
+
+pub fn headline_film(s: HeadlineSet) -> bloodshot.Scene<Headline> needs { std.sys.Env, bloodshot.TextHost } fails { bloodshot.Error } {
+    load_fonts()?
+    let k = s.look
+    let safe = k.safe()
+    let lead: f32 = if s.mark == "label" { 1.24 } else { 1.1 }
+    let text = fit("text", s.text, Fit { face: k.head, w: safe.w - 14.0, h: safe.h * 0.68, size: if k.tall { 74.0 } else if k.square { 70.0 } else { 88.0 }, least: 26.0, lead, lines: 7 })?
+    if text.lines.is_empty() { fail bad("text is empty") }
+    let kicker = fit("kicker", s.kicker, Fit { face: BOLD, w: safe.w, h: 28.0, size: 20.0, least: 13.0, lines: 1 })?
+    let sub = fit("sub", s.sub, Fit { face: BOOK, w: safe.w, h: safe.h * 0.2, size: 25.0, least: 15.0, lead: 1.3, lines: 3 })?
+    film(k, "Headline", Headline { k, text, kicker, sub, align: if s.align == "center" { 0.5 } else { 0.0 }, mark: s.mark.clone() }, bloodshot.Geometry3D {}, [])?
+}
+
+impl bloodshot.Painter for Headline {
+    fn draw(r: Headline, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        let k = r.k
+        let t0 = k.clock(sample)
+        let each: f32 = 0.075
+        let n = r.text.count().to_f32()
+        let t = t0 * k.pace(0.7 + n * each)
+        let safe = k.safe()
+        let kick = if r.kicker.count() > 0 { r.kicker.h() + 14.0 } else { 0.0 }
+        let below = if r.sub.count() > 0 { r.sub.h() + 20.0 } else { 0.0 }
+        let y = safe.y + (safe.h - kick - r.text.h() - below) / 2.0
+        let runs = r.text.runs(place_x(safe, r.align, r.text.w), y + kick, r.align)
+        let label = r.mark == "label"
+        v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            k.ground(mut stage, mut v)
+            let same = bloodshot.gpu.LayerTransform {}
+            if !runs.is_empty() {
+                k.pose(mut stage, v, t0, same)
+                for i in 0..runs.len() {
+                    let b = runs[i].box
+                    let from = runs[i].first.to_f32() * each - 0.15
+                    let seed = i.to_u32() * 31u32 + (if k.stepped { boil(t0) } else { 0u32 })
+                    if label {
+                        let pad = r.text.size * 0.1
+                        swipe(mut stage, ui.Rect.new(b.x - pad, b.y + r.text.size * 0.05, b.w + 2.0 * pad, b.h - r.text.size * 0.1), arrive(t, from, 0.4), if k.paper { 1.6 } else { 0.0 }, k.accent, seed)
+                    } else if r.mark == "underline" {
+                        let pts: Vec<ui.canvas.Pt> = []
+                        for j in 0..9 { pts.push(ui.canvas.Pt { x: b.x + b.w * j.to_f32() / 8.0, y: b.y + r.text.size * (1.04 + 0.025 * jitter(seed, j)) }) }
+                        pen(mut stage, pts, ease_move((t - from - 0.35) / 0.45), std.f32.max(3.0, r.text.size * 0.07), k.accent, seed)
+                    }
+                }
+            }
+            k.pose(mut stage, v, t0, same)
+            r.kicker.draw(mut v, mut stage, "kicker", Setting { x: place_x(safe, r.align, r.kicker.w), y, ink: k.accent, mark: k.ink, t, stepped: k.stepped })
+            r.text.draw(mut v, mut stage, "text", Setting { x: place_x(safe, r.align, r.text.w), y: y + kick, align: r.align, ink: k.ink, mark: if label { on_color(k.accent) } else if r.mark == "color" { k.accent } else { k.ink }, t, each, stepped: k.stepped })
+            r.sub.draw(mut v, mut stage, "sub", Setting { x: place_x(safe, r.align, r.sub.w), y: y + kick + r.text.h() + 20.0, align: r.align, ink: k.soft, mark: k.ink, t, at: n * each + 0.1, each: 0.02, stepped: k.stepped })
+        }
+    }
+}
+
+priv fn place_x(safe: ui.Rect, align: f32, w: f32) -> f32 { safe.x + (safe.w - w) * align }

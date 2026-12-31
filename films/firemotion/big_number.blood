@@ -1,0 +1,89 @@
+/// One number whose digits roll up to the exact value, with a line saying what it is.
+namespace bloodshot.firemotion
+
+pub struct BigNumberSet { look: Look, value: str, label: str, note: str }
+
+pub fn big_number_bind(mut p: bloodshot.FilmParams) -> BigNumberSet fails { bloodshot.Error } {
+    BigNumberSet {
+        look: bind_look(mut p, Defaults { seconds: 4.0 })?
+        value: words(mut p, "value", "142,984 km", 32, "Shown exactly as written: 87%, $1.2M, 3.4x, 12,500")?
+        label: words(mut p, "label", "The width of *Jupiter*", 160, "What the number is. *Asterisks* use the accent colour")?
+        note: words(mut p, "note", "", 160, "Small line for the source, or Illustrative data")?
+    }
+}
+
+pub struct BigNumber {
+    priv k: Look, priv digits: bloodshot.TabularDigits, priv reel: bloodshot.Odometer, priv w: f32
+    priv label: Block, priv note: Block, priv start: f32, priv end: f32
+}
+
+pub fn big_number_film(s: BigNumberSet) -> bloodshot.Scene<BigNumber> needs { std.sys.Env, bloodshot.TextHost } fails { bloodshot.Error } {
+    load_fonts()?
+    let k = s.look
+    let safe = k.safe()
+    let f = figure(s.value)?
+    let count: u64 = 0
+    for i in 0..f.raw.len { if digit(f.raw.byte(i)) && i < f.raw.len - f.post.len { count += 1 } }
+    if count > 12 { fail bad("value: at most 12 digits fit; try a shorter form like 1.2B") }
+    let scaled: f64 = if f.value < 0.0 { 0.0 - f.value } else { f.value }
+    for _i in 0..f.places { scaled *= 10.0 }
+    let long = 0.8 + 0.14 * std.f32.min(count.to_f32(), 7.0)
+    let pace = k.pace(0.3 + long)
+    let start = 0.2 / pace
+    let end = (0.2 + long) / pace
+    let reel = bloodshot.Odometer {
+        start_val: 0, end_val: (scaled + 0.5).to_u64(), start_s: start, end_s: end, fps: k.fps.to_u16(), digits: count.to_u8(), decimals: f.places.to_u8()
+        carry_wheels: 1u8, shutter_taps: 1u8, commas: f.commas, max_digits_per_frame: 0.3
+    }
+    let size: f32 = if k.tall { 170.0 } else if k.square { 170.0 } else { 230.0 }
+    for _pass in 0..3 {
+        let digits = shaped(k, f, size)?
+        let w = reel.width_pt(digits)
+        if w <= safe.w { break }
+        size *= safe.w / w * 0.995
+    }
+    let digits = shaped(k, f, size)?
+    let label = fit("label", s.label, Fit { face: BOLD, w: safe.w, h: safe.h * 0.28, size: if k.tall { 34.0 } else { 36.0 }, least: 18.0, lead: 1.2, lines: 3 })?
+    let note = fit("note", s.note, Fit { face: BOOK, w: safe.w, h: 44.0, size: 17.0, least: 13.0, lines: 2 })?
+    // The odometer blurs its own digits. Camera blur on top costs ten times the render and shows nothing more.
+    film(k, "Big number", BigNumber { k, w: reel.width_pt(digits), digits, reel, label, note, start, end }, bloodshot.Geometry3D {}, [], false)?
+}
+
+priv fn shaped(k: Look, f: Figure, size: f32) -> bloodshot.TabularDigits needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let face = bloodshot.DisplayFace { slot: k.head, size_pt: size }
+    let small = bloodshot.DisplayFace { slot: k.head, size_pt: size * 0.62 }
+    let pre = f.pre.trim()
+    let post = f.post.trim()
+    bloodshot.TabularDigits {
+        prefix: if pre.len > 0 { .Some(bloodshot.DisplayLine.shape(pre, if pre == "-" { face } else { small })?) } else { .None }
+        suffix: if post.len > 0 { .Some(bloodshot.DisplayLine.shape(post, small)?) } else { .None }
+        affix_gap_pt: size * (if f.post.starts_with(" ") { 0.14 } else { 0.05 })
+        ..bloodshot.TabularDigits.shape(face)?
+    }
+}
+
+impl bloodshot.Painter for BigNumber {
+    fn draw(r: BigNumber, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        let k = r.k
+        let t = k.clock(sample)
+        let safe = k.safe()
+        let cap = r.digits.line.cap_pt
+        let note = if r.note.count() > 0 { r.note.h() + 14.0 } else { 0.0 }
+        let top = safe.y + (safe.h - cap - 34.0 - r.label.h() - note) / 2.0
+        let seen = arrive(t, 0.0, 0.35)
+        // One small swell as the last digit lands.
+        let since = ui.clamp01((t - r.end) / 0.3)
+        let swell = 1.0 + 0.035 * std.f32.sin(since * 3.1415927)
+        v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            k.ground(mut stage, mut v)
+            k.pose(mut stage, v, t, bloodshot.gpu.LayerTransform { sx: swell, sy: swell, anchor_x: k.w / 2.0, anchor_y: top + cap / 2.0 })
+            r.reel.draw(mut stage, v, r.digits, bloodshot.OdometerOptions {
+                at: bloodshot.DisplaySpot { x: k.w / 2.0, y: top + cap, align: 0.5, ink: k.ink, alpha: seen }, t_s: t, rim_ink: k.bg
+            })
+            k.pose(mut stage, v, t, bloodshot.gpu.LayerTransform {})
+            let after = r.end - 0.45
+            r.label.draw(mut v, mut stage, "label", Setting { x: (k.w - r.label.w) / 2.0, y: top + cap + 34.0, align: 0.5, ink: k.ink, mark: k.accent, t, at: after, each: 0.05, stepped: k.stepped })
+            r.note.draw(mut v, mut stage, "note", Setting { x: (k.w - r.note.w) / 2.0, y: top + cap + 48.0 + r.label.h(), align: 0.5, ink: k.soft, mark: k.ink, t, at: after + 0.4, stepped: k.stepped })
+        }
+    }
+}

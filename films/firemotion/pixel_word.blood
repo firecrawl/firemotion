@@ -1,0 +1,234 @@
+/// A pixel shape is struck, bursts into rubble, and the rubble builds a word. From Beacon's `pixels`.
+namespace bloodshot.firemotion
+
+pub struct PixelWordSet { look: Look, word: str, shape: str }
+
+pub fn pixel_word_bind(mut p: bloodshot.FilmParams) -> PixelWordSet fails { bloodshot.Error } {
+    PixelWordSet {
+        look: bind_look(mut p, Defaults { seconds: 4.5 })?
+        word: words(mut p, "word", "FAST", 12, "Up to 8 letters, digits or ! ? . - + %")?
+        shape: pick(mut p, "shape", "rocket", ["rocket", "heart", "block"], "What bursts")?
+    }
+}
+
+@derive(Copy)
+struct Cell { x: f32, y: f32, ink: ui.Color }
+@derive(Copy)
+struct Cube { a: Cell, b: Cell, named: bool, shown: bool, vx: f32, vy: f32, y0: f32, rest: f32, late: f32, land: f32, spin: f32, j: f32 }
+@derive(Copy)
+struct Spot { x: f32, y: f32, turn: f32 }
+
+priv const HIT: f32 = 1.0
+priv const BUILD: f32 = 1.75
+priv const FALL: f32 = 1500.0
+
+/// Each letter's 5 by 7 dots, read left to right and down.
+priv fn letter(c: u32) -> Option<u64> {
+    let up = if c >= 97u32 && c <= 122u32 { c - 32u32 } else { c }
+    let bits: u64 = match up {
+        65 => 15621670449
+        66 => 32801506878
+        67 => 16660316687
+        68 => 32801080894
+        69 => 33840644639
+        70 => 33840644624
+        71 => 16660416047
+        72 => 18842895921
+        73 => 33424543903
+        74 => 7585466956
+        75 => 18879369809
+        76 => 17734058527
+        77 => 19182306865
+        78 => 19115132465
+        79 => 15621211694
+        80 => 32801505808
+        81 => 15621215821
+        82 => 32801509969
+        83 => 16660235326
+        84 => 33424543876
+        85 => 18842437166
+        86 => 18842436932
+        87 => 18842572657
+        88 => 18834663985
+        89 => 18834657412
+        90 => 33321787935
+        48 => 15623448110
+        49 => 4701950094
+        50 => 15604064799
+        51 => 32247317566
+        52 => 2359917634
+        53 => 33854359086
+        54 => 6728664622
+        55 => 33321787656
+        56 => 15621113390
+        57 => 15621129292
+        33 => 4433514500
+        63 => 15604060164
+        46 => 4
+        45 => 1015808
+        43 => 139432064
+        37 => 27718197619
+        32 => 0
+        _ => return .None
+    }
+    .Some(bits)
+}
+
+struct Dice { s: u32 }
+priv fn roll(mut d: Dice) -> f32 {
+    d.s = d.s.wrapping_mul(1664525u32).wrapping_add(1013904223u32)
+    (d.s >> 8u32).to_f32() / 16777216.0
+}
+priv fn shuffle(mut cells: Vec<Cell>, mut d: Dice) {
+    if cells.len() < 2 { return }
+    let i = cells.len() - 1
+    while i > 0 {
+        let j = (roll(mut d) * (i + 1).to_f32()).to_u64()
+        let keep = cells[i]
+        cells[i] = cells[j]
+        cells[j] = keep
+        i -= 1
+    }
+}
+
+priv fn rocket_ink(k: Look, x: f32, y: f32) -> Option<ui.Color> {
+    let q = (y - 21.0) / 9.8
+    let r = if y < 21.0 { 4.9 } else { 4.9 * std.f32.sqrt(if q * q < 1.0 { 1.0 - q * q } else { 0.0 }) }
+    let dim = bloodshot.mix_color(k.bg, k.ink, 0.3)
+    if y >= 6.0 && x <= r {
+        let e = std.f32.sqrt(x * x + (y - 17.0) * (y - 17.0))
+        if y >= 23.0 || (y >= 10.0 && y < 12.0) { return .Some(k.accent) }
+        if e < 2.3 { return .Some(rgb(0x49D3FFu32)) }
+        if e < 3.5 { return .Some(dim) }
+        return .Some(k.ink)
+    }
+    let low = if x < 5.0 { 7.0 - x } else { 2.0 }
+    if y >= low && y <= 15.0 - (x - 4.0) * 1.7 && x > 4.0 { return .Some(k.accent) }
+    if y >= 4.0 && y < 6.0 && x <= 3.2 { return .Some(dim) }
+    if y < 4.0 && x < 0.8 + y * 0.6 { return .Some(rgb(if x < 1.0 { 0xFFD84Au32 } else { 0xFF9D2Eu32 })) }
+    .None
+}
+priv fn shape_ink(k: Look, shape: str, x: f32, y: f32) -> Option<ui.Color> {
+    let ax = if x < 0.0 { 0.0 - x } else { x }
+    if shape == "rocket" { return rocket_ink(k, ax / 2.0, y / 2.0) }
+    if shape == "heart" {
+        let hx = ax / 19.0
+        let hy = (y - 30.0) / 19.0
+        let g = hx * hx + hy * hy - 1.0
+        return if g * g * g - hx * hx * hy * hy * hy <= 0.0 { .Some(k.accent) } else { .None }
+    }
+    if ax <= 16.0 && y >= 14.0 && y <= 46.0 { .Some(if ax > 13.0 || y < 17.0 || y > 43.0 { k.ink } else { k.accent }) } else { .None }
+}
+
+pub struct PixelWord { priv k: Look, priv cubes: Vec<Cube>, priv floor: f32, priv mid: f32, priv from: f32, priv to: f32 }
+
+pub fn pixel_word_film(s: PixelWordSet) -> bloodshot.Scene<PixelWord> needs { std.sys.Env } fails { bloodshot.Error } {
+    let k = s.look
+    let glyphs: Vec<u64> = []
+    for c in s.word.trim().chars() {
+        let .Some(g) = letter(c) else { fail bad("word: only letters, digits, spaces and ! ? . - + % can be drawn in pixels") }
+        glyphs.push(g)
+    }
+    if glyphs.is_empty() || glyphs.len() > 8 { fail bad("word: give it 1 to 8 characters") }
+    let floor = if k.tall { 830.0 } else { k.h * 0.9 }
+    let mid = k.w / 2.0
+    let unit: f32 = if k.tall { 8.5 } else { 7.0 }
+    let shape: Vec<Cell> = []
+    for y in 0..62 { for x in 0..41 {
+        let fx = x.to_f32() - 20.0
+        if shape_ink(k, s.shape, fx, y.to_f32()) is .Some(ink) { shape.push(Cell { x: mid + fx * unit, y: floor - 20.0 - y.to_f32() * unit, ink }) }
+    } }
+    // Split each dot of the word as finely as the drawing budget allows.
+    let dots: u64 = 0
+    for g in glyphs { for i in 0..35u64 { if (g >> i) & 1u64 == 1u64 { dots += 1 } } }
+    let sub: u64 = 6
+    while sub > 2 && dots * sub * sub > 1500 { sub -= 1 }
+    let cols = (glyphs.len() * 6 - 1).to_f32()
+    let to = std.f32.min((k.w - 100.0) / cols, k.h * 0.4 / 7.0) / sub.to_f32()
+    let left = mid - cols * sub.to_f32() * to / 2.0 + to / 2.0
+    let top = (if k.tall { 400.0 } else { k.h * 0.46 }) - 3.5 * sub.to_f32() * to
+    let word: Vec<Cell> = []
+    for l in 0..glyphs.len() { for r in 0..7u64 { for q in 0..5u64 {
+        if (glyphs[l] >> (34 - r * 5 - q)) & 1u64 == 0u64 { continue }
+        for a in 0..sub { for b in 0..sub {
+            word.push(Cell { x: left + ((l * 6 + q) * sub + a).to_f32() * to, y: top + (r * sub + b).to_f32() * to, ink: if l + 1 == glyphs.len() { k.accent } else { k.ink } })
+        } }
+    } } }
+    let d = Dice { s: 7u32 }
+    shuffle(mut shape, mut d)
+    shuffle(mut word, mut d)
+    let cubes: Vec<Cube> = []
+    let hx = mid + 7.0 * unit
+    let hy = floor - 45.0 * unit
+    for i in 0..(if shape.len() > word.len() { shape.len() } else { word.len() }) {
+        let a = shape[i % shape.len()]
+        let dx = a.x - hx
+        let dy = a.y - hy
+        let far = std.f32.max(1.0, std.f32.sqrt(dx * dx + dy * dy))
+        let f = 620.0 / (1.0 + far * 0.004)
+        let vx = (dx / far * f + (roll(mut d) - 0.5) * 420.0) * (if k.w < 600.0 { 0.55 } else { 1.0 })
+        let vy = dy / far * f * 0.5 - 420.0 * roll(mut d) - 60.0
+        let p = roll(mut d)
+        let rest = floor - p * p * p * 46.0
+        let y0 = std.f32.min(a.y, rest)
+        let land = (0.0 - vy + std.f32.sqrt(vy * vy + 2.0 * FALL * (rest - y0))) / FALL
+        let spin = (roll(mut d) - 0.5) * 22.0
+        let named = i < word.len()
+        cubes.push(Cube { a, b: if named { word[i] } else { a }, named, shown: i < shape.len(), vx, vy, y0, rest, late: far * 0.0003, land, spin, j: roll(mut d) })
+    }
+    film(k, "Pixel word", PixelWord { k, cubes, floor, mid, from: unit * 0.92, to: to * 0.94 }, bloodshot.Geometry3D {}, [])?
+}
+
+priv fn fly(c: Cube, dt: f32) -> Spot {
+    let t = std.f32.max(0.0, dt - c.late)
+    let a = std.f32.min(t, c.land)
+    let b = std.f32.max(0.0, t - c.land)
+    let slide = a + (1.0 - std.f32.exp(-9.0 * b)) / 11.0
+    Spot { x: c.a.x + c.vx * slide, y: if b > 0.0 { c.rest } else { c.y0 + c.vy * a + FALL * a * a / 2.0 }, turn: c.spin * slide }
+}
+priv fn tile(mut stage: bloodshot.Stage, x: f32, y: f32, size: f32, turn: f32, ink: ui.Color) {
+    let c = std.f32.cos(turn) * size / 2.0
+    let s = std.f32.sin(turn) * size / 2.0
+    stage.fill_polygon([
+        ui.canvas.Pt { x: x - c + s, y: y - s - c }, ui.canvas.Pt { x: x + c + s, y: y + s - c }
+        ui.canvas.Pt { x: x + c - s, y: y + s + c }, ui.canvas.Pt { x: x - c - s, y: y - s + c }
+    ], ink, 1.0)
+}
+
+impl bloodshot.Painter for PixelWord {
+    fn draw(r: PixelWord, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        let k = r.k
+        let t0 = k.clock(sample)
+        let t = t0 * k.pace(2.9)
+        v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            k.ground(mut stage, mut v)
+            if k.backdrop {
+                let _ = bloodshot.draw_panel(mut v, "floor", ui.Rect.new(0.0, r.floor + 4.0, k.w, k.h - r.floor - 4.0), bloodshot.PanelSpec { fill: bloodshot.mix_color(k.bg, k.ink, if luma(k.bg) > 0.18 { 0.12 } else { 0.01 }) })
+            }
+            k.group(mut stage, v, t0, 1.0)
+        }
+        let flash = if t >= HIT { std.f32.exp(-12.0 * (t - HIT)) * 0.7 } else { 0.0 }
+        for c in r.cubes {
+            if t < HIT && !c.shown { continue }
+            let p = if t < HIT { Spot { x: c.a.x, y: c.a.y + std.f32.sin(t * 4.0) * 4.0, turn: 0.0 } } else { fly(c, t - HIT) }
+            let u: f32 = 0.0
+            let go = BUILD + (c.b.x / k.w) * 0.5 + c.j * 0.12
+            if c.named && t > go {
+                u = ui.clamp01((t - go) / 0.45)
+                let e = fly(c, go - HIT)
+                let m = u - 1.0
+                p = Spot { x: mix(e.x, c.b.x, ease_move(u)), y: mix(e.y, c.b.y, 1.0 + 2.1 * m * m * m + 1.1 * m * m), turn: e.turn * (1.0 - ease_move(u)) }
+            }
+            let ink = bloodshot.mix_color(bloodshot.mix_color(c.a.ink, c.b.ink, ui.clamp01(u * 1.6)), rgb(0xFFE9B0u32), flash)
+            tile(mut stage, p.x, p.y, mix(r.from, r.to, u), p.turn, ink)
+        }
+        if t < HIT {
+            for i in 0..9 {
+                let f = i.to_f32()
+                let u = (t - f * 0.018 - 0.5) / 0.5
+                if u <= 0.0 { continue }
+                tile(mut stage, mix(k.w + 40.0, r.mid + 7.0 * r.from, u * u), mix(-60.0, r.floor - 45.0 * r.from / 0.92, u * u), 34.0 - f * 3.2, t * 9.0, rgb(0xFF8A3Cu32))
+            }
+        }
+    }
+}

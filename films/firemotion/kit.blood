@@ -1,0 +1,450 @@
+/// What every preset shares: the look settings, text fitting, easing, hand-drawn strokes, numbers and images.
+namespace bloodshot.firemotion
+
+pub const HEAVY: u8 = 16u8
+pub const BOOK: u8 = 17u8
+pub const BOLD: u8 = 18u8
+pub const CONDENSED: u8 = 19u8
+pub const DISPLAY: u8 = 20u8
+pub const SERIF: u8 = 21u8
+pub const MONO: u8 = 22u8
+
+/// The settings every preset has, resolved.
+@derive(Copy)
+pub struct Look {
+    pub w: f32, pub h: f32, pub tall: bool, pub square: bool
+    pub bg: ui.Color, pub ink: ui.Color, pub soft: ui.Color, pub card: ui.Color, pub accent: ui.Color
+    pub paper: bool, pub stepped: bool, pub backdrop: bool, pub fades: bool
+    pub dur: f32, pub fps: u32, pub head: u8
+}
+
+/// What a preset may choose for itself before an agent changes it.
+pub struct Defaults { pub seconds: f64 = 5.0, pub style: str = "dark", pub font: str = "sans" }
+
+pub fn bad(why: str) -> bloodshot.Error { bloodshot.err(bloodshot.ErrorKind.InvalidInput, why) }
+pub fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+pub fn luma(c: ui.Color) -> f32 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+/// Black or white, whichever reads better on `c`.
+pub fn on_color(c: ui.Color) -> ui.Color { if luma(c) > 0.18 { rgb(0x14130Fu32) } else { rgb(0xFFFFFFu32) } }
+/// `ink` made quieter on `over`, still readable.
+pub fn hush(ink: ui.Color, over: ui.Color) -> ui.Color { bloodshot.mix_color(ink, over, if luma(over) > 0.18 { 0.12 } else { 0.62 }) }
+pub fn fade(c: ui.Color, a: f32) -> ui.Color { bloodshot.with_alpha(c, c.a * a) }
+pub fn mix(a: f32, b: f32, k: f32) -> f32 { a + (b - a) * k }
+
+pub fn pick(mut p: bloodshot.FilmParams, name: str, initial: str, choices: Vec<str>, help: str) -> str fails { bloodshot.Error } {
+    p.choice(bloodshot.ChoiceParam { name: name.clone(), initial: initial.clone(), choices: choices.clone(), help: help.clone() })?
+}
+pub fn words(mut p: bloodshot.FilmParams, name: str, initial: str, max: u64, help: str) -> str fails { bloodshot.Error } {
+    p.text(bloodshot.TextParam { name: name.clone(), initial: initial.clone(), max_bytes: max, help: help.clone() })?
+}
+pub fn flag(mut p: bloodshot.FilmParams, name: str, initial: bool, help: str) -> bool fails { bloodshot.Error } {
+    p.boolean(bloodshot.BoolParam { name: name.clone(), initial, help: help.clone() })?
+}
+pub fn amount(mut p: bloodshot.FilmParams, name: str, initial: f64, min: f64, max: f64, help: str) -> f32 fails { bloodshot.Error } {
+    p.float(bloodshot.FloatParam { name: name.clone(), initial, min, max, help: help.clone() })?.to_f32()
+}
+pub fn tint(mut p: bloodshot.FilmParams, name: str, initial: ui.Color, help: str) -> ui.Color fails { bloodshot.Error } {
+    p.color(bloodshot.ColorParam { name: name.clone(), initial, help: help.clone() })?
+}
+
+pub fn bind_look(mut p: bloodshot.FilmParams, d: Defaults) -> Look fails { bloodshot.Error } {
+    let format = pick(mut p, "format", "landscape", ["landscape", "vertical", "square"], "1920x1080, 1080x1920 or 1080x1080. The layout is redone for each")?
+    let style = pick(mut p, "style", d.style, ["paper", "dark", "light"], "Sets the default colours. paper adds texture and 12-drawings-a-second motion")?
+    let paper = style == "paper"
+    let (bg0, ink0, card0, accent0) = if paper { (0xEFE6D2u32, 0x1B1914u32, 0xFBF6E9u32, 0xC8372Du32) }
+        else if style == "light" { (0xF5F5F2u32, 0x15171Cu32, 0xFFFFFFu32, 0x2459E0u32) }
+        else { (0x101215u32, 0xF6F0DAu32, 0x1C2026u32, 0x4ADE80u32) }
+    let accent = tint(mut p, "accent", rgb(accent0), "The one strong colour")?
+    let bg = tint(mut p, "bg", rgb(bg0), "Background colour")?
+    let ink = tint(mut p, "ink", rgb(ink0), "Text colour")?
+    let card = tint(mut p, "card", rgb(card0), "Colour of cards and panels")?
+    let font = pick(mut p, "font", d.font, ["sans", "condensed", "display", "serif", "mono"], "Headline typeface")?
+    let motion = pick(mut p, "motion", "auto", ["auto", "smooth", "stepped"], "stepped holds each drawing for 1/12 s; auto uses it for paper")?
+    let backdrop = flag(mut p, "background", true, "false leaves the background out, to lay over footage. Render to .mov or .webm")?
+    let ending = pick(mut p, "ending", "hold", ["hold", "fade"], "Hold the last picture, or fade it out")?
+    let dur = amount(mut p, "seconds", d.seconds, 1.5, 20.0, "Length of the video in seconds")?
+    let fps = pick(mut p, "fps", "30", ["24", "30", "60"], "Frames a second")?
+    let tall = format == "vertical"
+    let square = format == "square"
+    Look {
+        w: if tall || square { 540.0 } else { 960.0 }, h: if tall { 960.0 } else { 540.0 }, tall, square
+        bg, ink, card, accent, soft: hush(ink, bg)
+        paper, stepped: motion == "stepped" || (motion == "auto" && paper), backdrop, fades: ending == "fade"
+        dur, fps: if fps == "24" { 24u32 } else if fps == "60" { 60u32 } else { 30u32 }
+        head: if font == "condensed" { CONDENSED } else if font == "display" { DISPLAY } else if font == "serif" { SERIF } else if font == "mono" { MONO } else { HEAVY }
+    }
+}
+
+/// The part of the frame phone apps and players leave clear.
+pub fn Look.safe(k: Look) -> ui.Rect {
+    if k.tall { ui.Rect.new(38.0, 138.0, 464.0, 540.0) }
+    else if k.square { ui.Rect.new(36.0, 40.0, 468.0, 460.0) }
+    else { ui.Rect.new(72.0, 44.0, 816.0, 452.0) }
+}
+/// Seconds into the film, held on twos when stepped.
+pub fn Look.clock(k: Look, sample: bloodshot.Sample) -> f32 {
+    let t = bloodshot.secs(sample.t_ns)
+    if k.stepped { std.f32.floor(t * 12.0 + 0.01) / 12.0 } else { t }
+}
+/// Speeds an entrance needing `need` seconds up so a third of a short film is still left to read it.
+pub fn Look.pace(k: Look, need: f32) -> f32 { std.f32.max(1.0, need / (k.dur * 0.67)) }
+pub fn Look.presence(k: Look, t: f32) -> f32 {
+    if k.fades { 1.0 - ui.clamp01((t - (k.dur - 0.4)) / 0.36) } else { 1.0 }
+}
+/// Which of the four hand-redrawn versions a second to show.
+pub fn boil(t: f32) -> u32 { std.f32.floor(t * 4.0 + 0.01).to_u32() }
+
+pub fn Look.ground(k: Look, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    if !k.backdrop { return }
+    let _ = bloodshot.draw_panel(mut v, "ground", ui.Rect.new(0.0, 0.0, k.w, k.h), bloodshot.PanelSpec { fill: k.bg })
+    if k.paper { stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { print_tooth: 0.4, vignette: 0.12, grain: 0.018, grain_seed: 7u32 }) }
+}
+/// Everything drawn after this moves as one: pushed in by `zoom` about the centre.
+pub fn Look.group(k: Look, mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, t: f32, zoom: f32) {
+    let o = k.presence(t)
+    if o >= 1.0 && zoom == 1.0 { return }
+    k.pose(mut stage, v, t, bloodshot.gpu.LayerTransform { sx: zoom, sy: zoom, anchor_x: k.w / 2.0, anchor_y: k.h / 2.0 })
+}
+/// A layer of its own, drawn over what came before it.
+pub fn Look.pose(k: Look, mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, t: f32, at: bloodshot.gpu.LayerTransform) {
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: at.opacity * k.presence(t), ..at })
+}
+
+pub fn ease_out(u: f32) -> f32 { bloodshot.ease_at(bloodshot.Ease.Bezier { x1: 0.16, y1: 1.0, x2: 0.3, y2: 1.0 }, ui.clamp01(u)) }
+pub fn ease_move(u: f32) -> f32 { bloodshot.ease_at(bloodshot.Ease.Bezier { x1: 0.65, y1: 0.0, x2: 0.35, y2: 1.0 }, ui.clamp01(u)) }
+/// How far an entrance starting at `at` and lasting `long` has got.
+pub fn arrive(t: f32, at: f32, long: f32) -> f32 { ease_out((t - at) / long) }
+
+// ---- Fonts and text
+
+pub fn home() -> str needs { std.sys.Env } { std.sys.Env.var("FIREMOTION_HOME") ?? "." }
+
+pub fn font_specs() -> Vec<bloodshot.FontSpec> needs { std.sys.Env } {
+    let at = home()
+    [
+        bloodshot.FontSpec { slot: HEAVY, spec: "$at/fonts/InterDisplay-ExtraBold.ttf" }
+        bloodshot.FontSpec { slot: BOOK, spec: "$at/fonts/InterDisplay-Medium.ttf" }
+        bloodshot.FontSpec { slot: BOLD, spec: "$at/fonts/InterDisplay-Bold.ttf" }
+        bloodshot.FontSpec { slot: CONDENSED, spec: "$at/fonts/Anton-Regular.ttf" }
+        bloodshot.FontSpec { slot: DISPLAY, spec: "$at/fonts/DMSerifDisplay-Regular.ttf" }
+        bloodshot.FontSpec { slot: SERIF, spec: "$at/fonts/Gelasio.ttf" }
+        bloodshot.FontSpec { slot: MONO, spec: "$at/fonts/JetBrainsMono-Medium.ttf" }
+    ]
+}
+pub fn load_fonts() needs { std.sys.Env, bloodshot.TextHost } fails { bloodshot.Error } {
+    for f in font_specs() {
+        if !bloodshot.register_font_file(f.spec, f.slot) { fail bad("can't load the font ${f.spec}; set FIREMOTION_HOME to the Firemotion folder") }
+    }
+}
+
+pub struct Word { pub text: str, pub x: f32, pub w: f32, pub marked: bool }
+pub struct Line { pub words: Vec<Word>, pub w: f32 }
+/// Wrapped text at one size.
+pub struct Block { pub lines: Vec<Line>, pub size: f32, pub lead: f32, pub face: u8, pub w: f32 }
+pub struct Fit { pub face: u8, pub w: f32, pub h: f32, pub size: f32, pub least: f32, pub lead: f32 = 1.2, pub lines: u64 = 12 }
+
+pub fn Block.h(b: Block) -> f32 { b.lines.len().to_f32() * b.size * b.lead }
+pub fn Block.count(b: Block) -> u64 {
+    let n: u64 = 0
+    for l in b.lines { n += l.words.len() }
+    n
+}
+
+struct Token { text: str, marked: bool, breaks: bool, w: f32 }
+
+/// Splits on spaces and line breaks; *asterisks* mark a phrase.
+priv fn tokens(text: str) -> Vec<Token> {
+    let out: Vec<Token> = []
+    let marked = false
+    let first_line = true
+    for line in text.replace("\\n", "\n").split("\n") {
+        let breaks = !first_line
+        first_line = false
+        for raw in line.split(" ") {
+            if raw.len == 0 { continue }
+            if raw.starts_with("*") { marked = true }
+            let clean = raw.replace("*", "")
+            let closes = stars(raw) > (if raw.starts_with("*") { 1u64 } else { 0u64 })
+            if clean.len > 0 { out.push(Token { text: clean, marked, breaks, w: 0.0 }) }
+            breaks = false
+            if closes { marked = false }
+        }
+    }
+    out
+}
+priv fn stars(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { if c == 42u32 { n += 1 } }
+    n
+}
+
+priv fn wrap(all: Vec<Token>, space: f32, w: f32) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let line = Line { words: [], w: 0.0 }
+    for k in all {
+        let x = if line.words.is_empty() { 0.0 } else { line.w + space }
+        if !line.words.is_empty() && (k.breaks || x + k.w > w) {
+            out.push(line.clone())
+            line = Line { words: [], w: 0.0 }
+            x = 0.0
+        }
+        line.words.push(Word { text: k.text.clone(), x, w: k.w, marked: k.marked })
+        line.w = x + k.w
+    }
+    if !line.words.is_empty() { out.push(line.clone()) }
+    out
+}
+
+/// The largest size at which `text` fits, with lines evened out. Fails instead of cutting text off.
+pub fn fit(name: str, text: str, f: Fit) -> Block needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let all = tokens(text)
+    if all.is_empty() { return Block { lines: [], size: f.size, lead: f.lead, face: f.face, w: 0.0 } }
+    let size = f.size
+    while size >= f.least - 0.01 {
+        let widest: f32 = 0.0
+        for i in 0..all.len() {
+            all[i].w = bloodshot.exact_advance(all[i].text, size, f.face)
+            widest = std.f32.max(widest, all[i].w)
+        }
+        let space = bloodshot.exact_advance("n n", size, f.face) - bloodshot.exact_advance("nn", size, f.face)
+        if widest <= f.w {
+            let lines = wrap(all, space, f.w)
+            if lines.len() <= f.lines && lines.len().to_f32() * size * f.lead <= f.h {
+                // Narrow the box while the line count holds, so no word is left alone.
+                let lo = widest
+                let hi = f.w
+                for _i in 0..10 {
+                    let mid = (lo + hi) / 2.0
+                    if wrap(all, space, mid).len() <= lines.len() { hi = mid } else { lo = mid }
+                }
+                let even = wrap(all, space, hi + 0.1)
+                let w: f32 = 0.0
+                for l in even { w = std.f32.max(w, l.w) }
+                return Block { lines: even, size, lead: f.lead, face: f.face, w }
+            }
+        }
+        size -= std.f32.max(0.5, size * 0.03)
+    }
+    fail bad("$name is too long to fit at a readable size; shorten it")
+}
+
+pub fn put(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, text: str, x: f32, y: f32, size: f32, face: u8, ink: ui.Color) {
+    bloodshot.draw_text(mut v, mut stage, key, text, bloodshot.TextSpec { x, y, size_pt: size, face, ink })
+}
+
+/// Draws a block whose words arrive one after another. `align` 0 left, 0.5 centre. Marked words use `mark`.
+pub struct Setting { pub x: f32, pub y: f32, pub align: f32 = 0.0, pub ink: ui.Color, pub mark: ui.Color, pub t: f32, pub at: f32 = 0.0, pub each: f32 = 0.0, pub long: f32 = 0.5, pub stepped: bool = false }
+pub fn Block.draw(b: Block, mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, s: Setting) {
+    let n: u64 = 0
+    for i in 0..b.lines.len() {
+        let x = s.x + s.align * (b.w - b.lines[i].w)
+        let y = s.y + i.to_f32() * b.size * b.lead - (1.2307693 - b.lead) * b.size / 2.0
+        for w in b.lines[i].words {
+            let k = arrive(s.t, s.at + n.to_f32() * s.each, s.long)
+            if k > 0.0 {
+                put(mut v, mut stage, "$key$n", w.text, x + w.x, y + (1.0 - k) * b.size * 0.35, b.size, b.face,
+                    fade(if w.marked { s.mark } else { s.ink }, if s.stepped { 1.0 } else { ui.clamp01(k * 1.4) }))
+            }
+            n += 1
+        }
+    }
+}
+
+/// The box around each marked phrase, one per line it is on. `first` counts words before it.
+pub struct Run { pub box: ui.Rect, pub first: u64, pub chars: u64 }
+pub fn Block.runs(b: Block, x: f32, y: f32, align: f32) -> Vec<Run> {
+    let out: Vec<Run> = []
+    let n: u64 = 0
+    for i in 0..b.lines.len() {
+        let l = b.lines[i]
+        let left = x + align * (b.w - l.w)
+        let open = false
+        for w in l.words {
+            if w.marked {
+                if open {
+                    let last = out.len() - 1
+                    out[last].box.w = left + w.x + w.w - out[last].box.x
+                    out[last].chars += w.text.len() + 1
+                } else {
+                    out.push(Run { box: ui.Rect.new(left + w.x, y + i.to_f32() * b.size * b.lead, w.w, b.size * b.lead), first: n, chars: w.text.len() })
+                }
+            }
+            open = w.marked
+            n += 1
+        }
+    }
+    out
+}
+
+/// A filled box with torn or felt-tip edges, uncovered from the left by `k`.
+pub fn swipe(mut stage: bloodshot.Stage, b: ui.Rect, k: f32, rough: f32, ink: ui.Color, seed: u32) {
+    if k <= 0.0 { return }
+    let steps = std.f32.max(2.0, std.f32.min(16.0, b.w / 26.0)).to_u64()
+    let end = b.x + b.w * ui.clamp01(k)
+    for i in 0..steps {
+        let x0 = b.x + b.w * i.to_f32() / steps.to_f32()
+        if x0 >= end { break }
+        // A sliver of overlap hides the joins.
+        let x1 = std.f32.min(end, b.x + b.w * (i + 1).to_f32() / steps.to_f32() + 0.75)
+        stage.fill_polygon([
+            ui.canvas.Pt { x: x0, y: b.y + rough * jitter(seed, i) }, ui.canvas.Pt { x: x1, y: b.y + rough * jitter(seed, i + 1) }
+            ui.canvas.Pt { x: x1, y: b.y + b.h + rough * jitter(seed + 9u32, i + 1) }, ui.canvas.Pt { x: x0, y: b.y + b.h + rough * jitter(seed + 9u32, i) }
+        ], ink, ink.a)
+    }
+}
+
+// ---- Numbers, kept exactly as they were given
+
+/// "$1,234.5M" as its parts. `shown(1.0)` is the text that came in.
+pub struct Figure { pub raw: str, pub pre: str, pub post: str, pub value: f64, pub places: u64, pub commas: bool }
+
+priv fn digit(b: u8) -> bool { b >= 48u8 && b <= 57u8 }
+
+pub fn figure(raw: str) -> Figure fails { bloodshot.Error } {
+    let s = raw.trim().clone()
+    let a: u64 = 0
+    while a < s.len && !digit(s.byte(a)) { a += 1 }
+    if a == s.len { fail bad("\"$raw\" has no number in it") }
+    let b = a
+    while b < s.len && (digit(s.byte(b)) || ((s.byte(b) == 44u8 || s.byte(b) == 46u8) && b + 1 < s.len && digit(s.byte(b + 1)))) { b += 1 }
+    let body = s[a..b].clone()
+    let plain = body.replace(",", "")
+    let value = try { std.num.parse_f64(plain)? } catch { _ => fail bad("\"$raw\" isn't a number I can read; write it like 1,234.5") }
+    let places: u64 = 0
+    let dot = false
+    for i in 0..plain.len { if dot { places += 1 }; if plain.byte(i) == 46u8 { dot = true } }
+    let pre = s[0..a].clone()
+    if pre.contains("-") || pre.contains("−") { value = 0.0 - value }
+    Figure { raw: s.clone(), pre, post: s[b..s.len].clone(), value, places, commas: body.contains(",") }
+}
+
+pub fn Figure.shown(f: Figure, k: f32) -> str {
+    if k >= 0.9999 { return f.raw.clone() }
+    let scale: u64 = 1
+    for _i in 0..f.places { scale *= 10 }
+    let size = if f.value < 0.0 { 0.0 - f.value } else { f.value }
+    let n = (size * k.to_f64() * scale.to_f64() + 0.5).to_u64()
+    let whole = "${n / scale}"
+    let out = f.pre.clone()
+    for i in 0..whole.len {
+        if f.commas && i > 0 && (whole.len - i) % 3 == 0 { out.push(",") }
+        out.push(whole[i..i + 1])
+    }
+    if f.places > 0 {
+        let rest = "${n % scale}"
+        out.push(".")
+        for _i in rest.len..f.places { out.push("0") }
+        out.push(rest)
+    }
+    out.push(f.post)
+    out
+}
+
+pub struct Item { pub label: str, pub fig: Figure }
+/// "Label: value" on each line, or split by semicolons.
+pub fn items(name: str, text: str, max: u64) -> Vec<Item> fails { bloodshot.Error } {
+    let flat = text.replace("\\n", "\n")
+    let rows = if flat.contains("\n") { flat.split("\n") } else { flat.split(";") }
+    let out: Vec<Item> = []
+    for raw in rows {
+        let row = raw.trim()
+        if row.len == 0 { continue }
+        let cut: u64 = row.len
+        for i in 0..row.len { if row.byte(i) == 58u8 { cut = i } }
+        if cut == row.len { fail bad("$name: \"$row\" needs a colon, like Label: 42") }
+        out.push(Item { label: row[0..cut].trim().clone(), fig: figure(row[cut + 1..row.len])? })
+    }
+    if out.is_empty() { fail bad("$name is empty; give it lines like Label: 42") }
+    if out.len() > max { fail bad("$name has ${out.len()} entries; the most that fits is $max") }
+    out
+}
+
+// ---- Hand-drawn strokes
+
+/// A steady pseudo-random number from -1 to 1.
+pub fn jitter(seed: u32, i: u64) -> f32 {
+    let h = seed.wrapping_mul(2654435761u32).wrapping_add(i.to_u32().wrapping_mul(1597334677u32))
+    h = (h ^ (h >> 15u32)).wrapping_mul(2246822519u32)
+    h = (h ^ (h >> 13u32)).wrapping_mul(3266489917u32)
+    ((h >> 8u32) & 65535u32).to_f32() / 32767.5 - 1.0
+}
+
+/// Strokes `pts` as a pen would: width wavers, and only the first `k` of the length is drawn.
+pub fn pen(mut stage: bloodshot.Stage, pts: Vec<ui.canvas.Pt>, k: f32, width: f32, ink: ui.Color, seed: u32) {
+    if pts.len() < 2 || k <= 0.0 { return }
+    let total: f32 = 0.0
+    for i in 1..pts.len() { total += span(pts[i - 1], pts[i]) }
+    let left = total * ui.clamp01(k)
+    for i in 1..pts.len() {
+        if left <= 0.0 { break }
+        let a = pts[i - 1]
+        let b = pts[i]
+        let d = span(a, b)
+        if d < 0.001 { continue }
+        let u = ui.clamp01(left / d)
+        let e = ui.canvas.Pt { x: mix(a.x, b.x, u), y: mix(a.y, b.y, u) }
+        let nx = (a.y - b.y) / d
+        let ny = (b.x - a.x) / d
+        let r0 = nib(width, seed, i - 1)
+        let r1 = nib(width, seed, i)
+        stage.fill_polygon([
+            ui.canvas.Pt { x: a.x + nx * r0, y: a.y + ny * r0 }, ui.canvas.Pt { x: e.x + nx * r1, y: e.y + ny * r1 }
+            ui.canvas.Pt { x: e.x - nx * r1, y: e.y - ny * r1 }, ui.canvas.Pt { x: a.x - nx * r0, y: a.y - ny * r0 }
+        ], ink, ink.a)
+        blot(mut stage, e, r1, ink)
+        if i == 1 { blot(mut stage, a, r0, ink) }
+        left -= d
+    }
+}
+priv fn nib(width: f32, seed: u32, i: u64) -> f32 { width / 2.0 * (1.0 + 0.22 * jitter(seed, i)) }
+priv fn span(a: ui.canvas.Pt, b: ui.canvas.Pt) -> f32 { std.f32.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)) }
+priv fn blot(mut stage: bloodshot.Stage, c: ui.canvas.Pt, r: f32, ink: ui.Color) {
+    stage.light(ui.engine.quad(ui.Rect.new(c.x - r, c.y - r, 2.0 * r, 2.0 * r), ui.Rect.zero(), ui.engine.QUAD_RECT, 0u32, r, 0.0, ink, ink, 0.0, 0.0, 0.0, 1.0))
+}
+
+// ---- Images
+
+priv fn two(b: Vec<u8>, i: u64) -> u64 { b[i].to_u64() * 256 + b[i + 1].to_u64() }
+
+/// Width over height of a PNG or JPEG.
+pub fn aspect(path: str) -> f32 needs { std.sys.Fs } fails { bloodshot.Error } {
+    let b = std.sys.Fs.read(path) ?? []
+    if b.len() < 32 { fail bad("can't read the image $path") }
+    if b[0] == 137u8 && b[1] == 80u8 {
+        let w = two(b, 16) * 65536 + two(b, 18)
+        let h = two(b, 20) * 65536 + two(b, 22)
+        if w > 0 && h > 0 { return w.to_f32() / h.to_f32() }
+    }
+    if b[0] == 255u8 && b[1] == 216u8 {
+        let i: u64 = 2
+        while i + 9 < b.len() && b[i] == 255u8 {
+            let m = b[i + 1]
+            if m >= 192u8 && m <= 207u8 && m != 196u8 && m != 200u8 && m != 204u8 {
+                let h = two(b, i + 5)
+                let w = two(b, i + 7)
+                if w > 0 && h > 0 { return w.to_f32() / h.to_f32() }
+            }
+            i += 2 + two(b, i + 2)
+        }
+    }
+    fail bad("$path isn't a PNG or JPEG")
+}
+
+// ---- Turning a rig into a film
+
+pub fn film<Rig>(k: Look, title: str, move rig: Rig, move geometry: bloodshot.Geometry3D, move images: Vec<bloodshot.ImageSpec>, camera_blur: bool = true) -> bloodshot.Scene<Rig> needs { std.sys.Env } fails { bloodshot.Error } {
+    let ns = bloodshot.ms((k.dur * 1000.0 + 0.5).to_u64())
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Film")
+    seq.seek(ns)
+    bloodshot.Scene<Rig> {
+        title: title.clone(), duration_ns: ns, rig: move rig, geometry: move geometry, images: move images, fonts: font_specs(), auto_glide: true
+        spec: bloodshot.CanvasSpec {
+            width_px: bloodshot.EvenPx((k.w * 2.0).to_u32()), height_px: bloodshot.EvenPx((k.h * 2.0).to_u32())
+            fps: bloodshot.Fps(k.fps), shutter_samples: bloodshot.SubSamples(1u8)
+            // A held drawing has no motion blur.
+            shutter_deg: if k.stepped || !camera_blur { 0u16 } else { 180u16 }, ..bloodshot.CanvasSpec.hd1080p60()
+        }
+        tl: seq.compile_timeline()?, audio: []
+    }
+}

@@ -1,0 +1,132 @@
+/// A picture the camera moves in on while a pen circles, boxes, underlines or points at one spot, then names it.
+namespace bloodshot.firemotion
+
+pub struct AnnotateSet { look: Look, image: str, x: f32, y: f32, w: f32, h: f32, mark: str, label: str, zoom: f32, pen: ui.Color }
+
+pub fn annotate_bind(mut p: bloodshot.FilmParams) -> AnnotateSet fails { bloodshot.Error } {
+    let look = bind_look(mut p, Defaults { seconds: 5.0, style: "paper" })?
+    AnnotateSet {
+        look
+        image: words(mut p, "image", "", 1024, "Path to a PNG or JPEG. Empty uses the sample")?
+        x: amount(mut p, "x", 82.4, 0.0, 100.0, "Left edge of the spot, percent of the picture's width")?
+        y: amount(mut p, "y", 26.0, 0.0, 100.0, "Top edge of the spot, percent of the picture's height")?
+        w: amount(mut p, "w", 11.5, 1.0, 100.0, "Width of the spot, percent")?
+        h: amount(mut p, "h", 68.0, 1.0, 100.0, "Height of the spot, percent")?
+        mark: pick(mut p, "mark", "circle", ["circle", "box", "underline", "arrow"], "What the pen draws")?
+        label: words(mut p, "label", "The biggest one", 80, "Name for the spot. Empty for none")?
+        zoom: amount(mut p, "zoom", 1.1, 1.0, 3.0, "How much closer the camera gets")?
+        pen: tint(mut p, "pen", look.accent, "Pen and label colour")?
+    }
+}
+
+pub struct Annotate { priv k: Look, priv a: f32, priv spot: ui.Rect, priv mark: str, priv label: Block, priv zoom: f32, priv pen: ui.Color }
+
+pub fn annotate_film(s: AnnotateSet) -> bloodshot.Scene<Annotate> needs { std.sys.Env, std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    load_fonts()?
+    let k = s.look
+    if s.x + s.w > 100.5 || s.y + s.h > 100.5 { fail bad("the spot runs off the picture: x + w and y + h must be at most 100") }
+    let path = if s.image == "" { "${home()}/assets/sample.png" } else { s.image.clone() }
+    let a = aspect(path)?
+    let label = fit("label", s.label, Fit { face: k.head, w: k.safe().w * 0.8, h: 80.0, size: if k.tall { 30.0 } else { 32.0 }, least: 16.0, lead: 1.2, lines: 2 })?
+    film(k, "Annotate", Annotate { k, a, spot: ui.Rect.new(s.x / 100.0, s.y / 100.0, s.w / 100.0, s.h / 100.0), mark: s.mark.clone(), label, zoom: s.zoom, pen: s.pen },
+        bloodshot.Geometry3D {}, [bloodshot.ImageSpec { slot: 1u32, path }])?
+}
+
+/// Where the spot may sit so the picture stays inside the frame, or keeps covering it once it is bigger.
+priv fn hold(want: f32, inside: f32, size: f32, lo: f32, hi: f32) -> f32 {
+    let a = lo + 16.0 + inside
+    let b = hi - 16.0 - size + inside
+    std.f32.max(std.f32.min(a, b), std.f32.min(std.f32.max(a, b), want))
+}
+priv fn at(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
+
+impl bloodshot.Painter for Annotate {
+    fn draw(r: Annotate, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        let k = r.k
+        let t0 = k.clock(sample)
+        let t = t0 * k.pace(2.2)
+        let area = if k.tall { ui.Rect.new(24.0, 130.0, k.w - 48.0, 600.0) } else { ui.Rect.new(48.0, 32.0, k.w - 96.0, k.h - 64.0) }
+        let w = std.f32.min(area.w, area.h * r.a)
+        let h = w / r.a
+        let x = (k.w - w) / 2.0
+        let y = area.y + (area.h - h) / 2.0
+        // The camera closes in on the spot, but never so far that the mark leaves the frame.
+        let sx = x + (r.spot.x + r.spot.w / 2.0) * w
+        let sy = y + (r.spot.y + r.spot.h / 2.0) * h
+        let most = std.f32.max(1.0, std.f32.min(r.zoom, std.f32.min((k.w - 80.0) / (r.spot.w * w), (k.h - 80.0) / (r.spot.h * h))))
+        let u = ease_move((t - 0.2) / 1.1)
+        let z = 1.0 + (most - 1.0) * u + 0.02 * t0 / k.dur
+        let drift = ui.clamp01((most - 1.0) * 1.2) * u
+        let middle = if k.tall { 430.0 } else { k.h / 2.0 }
+        let gx = hold(mix(sx, k.w / 2.0, drift), (r.spot.x + r.spot.w / 2.0) * w * z, w * z, 0.0, k.w)
+        let gy = hold(mix(sy, middle, drift), (r.spot.y + r.spot.h / 2.0) * h * z, h * z, if k.tall { 100.0 } else { 0.0 }, if k.tall { 760.0 } else { k.h })
+        let come = arrive(t, 0.0, 0.5)
+        v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            k.ground(mut stage, mut v)
+            k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform { sx: z, sy: z, anchor_x: sx, anchor_y: sy, tx: gx - sx, ty: gy - sy, opacity: ui.clamp01(come * 1.6) })
+            let _ = bloodshot.draw_panel(mut v, "frame", ui.Rect.new(x - 6.0, y - 6.0, w + 12.0, h + 12.0), bloodshot.PanelSpec { fill: rgb(0xFFFFFFu32), shadow_alpha: 0.3 })
+            stage.image(1u32, ui.Rect.new(x, y, w, h), 1.0)
+            // Pen and label keep their own size whatever the zoom.
+            k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform {})
+            let bw = r.spot.w * w * z
+            let bh = r.spot.h * h * z
+            let b = ui.Rect.new(gx - bw / 2.0, gy - bh / 2.0, bw, bh)
+            let seed = 3u32 + (if k.stepped { boil(t0) } else { 0u32 })
+            let q = ease_move((t - 1.15) / 0.55)
+            let pts: Vec<ui.canvas.Pt> = []
+            let edge = b
+            if r.mark == "circle" {
+                edge = ui.Rect.new(b.x - bw * 0.12 - 10.0, b.y - bh * 0.05 - 10.0, bw * 1.24 + 20.0, bh * 1.1 + 20.0)
+                for i in 0..41 {
+                    let f = i.to_f32() / 40.0
+                    let turn = -2.0 + f * 6.75
+                    let loose = 1.0 + 0.05 * f + 0.008 * jitter(seed, i)
+                    pts.push(at(edge.x + edge.w / 2.0 * (1.0 + loose * std.f32.cos(turn)), edge.y + edge.h / 2.0 * (1.0 + loose * std.f32.sin(turn))))
+                }
+            } else if r.mark == "box" {
+                edge = ui.Rect.new(b.x - 8.0, b.y - 8.0, bw + 16.0, bh + 16.0)
+                let c = [at(edge.x, edge.y - 3.0), at(edge.x + edge.w, edge.y), at(edge.x + edge.w - 2.0, edge.y + edge.h), at(edge.x + 1.0, edge.y + edge.h + 2.0), at(edge.x - 1.0, edge.y - 7.0)]
+                for i in 0..4 { for j in 0..8 {
+                    let f = j.to_f32() / 7.0
+                    pts.push(at(mix(c[i].x, c[i + 1].x, f) + 1.1 * jitter(seed, i * 8 + j), mix(c[i].y, c[i + 1].y, f) + 1.1 * jitter(seed + 5u32, i * 8 + j)))
+                } }
+            } else if r.mark == "underline" {
+                for i in 0..13 { pts.push(at(b.x - 4.0 + (bw + 8.0) * i.to_f32() / 12.0, b.y + bh + 5.0 + 1.6 * jitter(seed, i))) }
+                edge = ui.Rect.new(b.x, b.y, bw, bh + 10.0)
+            } else {
+                // The arrow comes in from the side with more room.
+                let side: f32 = if gx > k.w / 2.0 { -1.0 } else { 1.0 }
+                let tip = at(gx + side * (bw / 2.0 + 8.0), gy)
+                let tail = at(tip.x + side * 110.0, tip.y + 74.0)
+                for i in 0..15 {
+                    let f = i.to_f32() / 14.0
+                    pts.push(at(mix(tail.x, tip.x, f), mix(tail.y, tip.y, f * (2.0 - f)) + 0.9 * jitter(seed, i)))
+                }
+                edge = ui.Rect.new(tail.x - 10.0, b.y, 20.0, tail.y - b.y)
+                let hq = ease_move((t - 1.6) / 0.2)
+                pen(mut stage, [at(tip.x + side * 20.0, tip.y - 15.0), at(tip.x + side * 9.0, tip.y - 6.0), tip, at(tip.x + side * 12.0, tip.y + 9.0), at(tip.x + side * 22.0, tip.y + 19.0)], hq, 5.5, r.pen, seed)
+            }
+            pen(mut stage, pts, q, 5.5, r.pen, seed)
+            if r.label.count() > 0 && t > 1.6 {
+                let lw = r.label.w + 28.0
+                let lh = r.label.h() + 14.0
+                let lx = std.f32.max(20.0, std.f32.min(k.w - lw - 20.0, edge.x + edge.w / 2.0 - lw / 2.0))
+                // Below the mark, else above, else beside it, so the mark stays in view.
+                let low = edge.y + edge.h + 16.0
+                let high = edge.y - lh - 16.0
+                let bottom = if k.tall { 760.0 } else { k.h - 16.0 }
+                let ly = if low + lh <= bottom { low } else if high >= 16.0 { high } else { std.f32.max(16.0, std.f32.min(bottom - lh, gy - lh / 2.0)) }
+                if low + lh > bottom && high < 16.0 {
+                    let left = edge.x - lw - 18.0
+                    let right = edge.x + edge.w + 18.0
+                    lx = if left >= 16.0 { left } else if right + lw <= k.w - 16.0 { right } else { lx }
+                }
+                let pop = if k.stepped { 1.0 } else { arrive(t, 1.6, 0.35) }
+                k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform { sx: 0.9 + 0.1 * pop, sy: 0.9 + 0.1 * pop, anchor_x: lx + lw / 2.0, anchor_y: ly + lh / 2.0, opacity: ui.clamp01(pop * 2.0) })
+                swipe(mut stage, ui.Rect.new(lx, ly, lw, lh), 1.0, if k.paper { 1.5 } else { 0.0 }, r.pen, seed)
+                k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform { opacity: ui.clamp01(pop * 2.0) })
+                r.label.draw(mut v, mut stage, "label", Setting { x: lx + 14.0, y: ly + 7.0, align: 0.5, ink: on_color(r.pen), mark: on_color(r.pen), t: 99.0 })
+            }
+        }
+    }
+}

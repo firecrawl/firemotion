@@ -1,0 +1,28 @@
+/// Firemotion: every preset in one program. The first argument names the preset, the rest are Bloodshot's.
+namespace bloodshot.firemotion
+
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        let args = std.os.args()
+        let name = if args.is_empty() { "" } else { args[0].clone() }
+        let rest = if args.is_empty() { args.clone() } else { args.slice(1, args.len()) }
+        let p = try { bloodshot.FilmParams.parse(rest)? } catch { _ => { std.sys.Stdio.eprintln("can't read those options"); return 2u8 } }
+        try {
+            p.apply_cli_overrides()?
+            match name {
+                "bar-chart" => { let s = bar_chart_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(bar_chart_film(s)?, move o) }
+                "headline" => { let s = headline_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(headline_film(s)?, move o) }
+                "big-number" => { let s = big_number_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(big_number_film(s)?, move o) }
+                "highlight" => { let s = highlight_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(highlight_film(s)?, move o) }
+                "code-card" => { let s = code_card_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(code_card_film(s)?, move o) }
+                "dot-wave" => { let s = dot_wave_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(dot_wave_film(s)?, move o) }
+                "pixel-word" => { let s = pixel_word_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(pixel_word_film(s)?, move o) }
+                "annotate" => { let s = annotate_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(annotate_film(s)?, move o) }
+                "screen-3d" => { let s = screen_3d_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(screen_3d_film(s)?, move o) }
+                "logo-3d" => { let s = logo_3d_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(logo_3d_film(s)?, move o) }
+                _ => { std.sys.Stdio.eprintln("no preset called \"$name\""); 2u8 }
+            }
+        } catch { e => { std.sys.Stdio.eprintln("firemotion error: ${e.detail}"); 1u8 } }
+    }
+}

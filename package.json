@@ -1,0 +1,27 @@
+{
+  "name": "firemotion",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "firemotion": "src/cli.ts"
+  },
+  "scripts": {
+    "typecheck": "bun check",
+    "test": "bun test",
+    "build": "engine/build.sh"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "1.5.0",
+    "fallow": "4.2.0",
+    "oxfmt": "0.85.0",
+    "oxlint": "1.100.0",
+    "oxlint-tsgolint": "7.1.2000",
+    "tsrs": "7.1.1",
+    "typescript": "7.1.2"
+  }
+}

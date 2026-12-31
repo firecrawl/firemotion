@@ -1,0 +1,69 @@
+/// A field of dots with a wave crossing it. The last frame leads back into the first. From Beacon's `dots`.
+namespace bloodshot.firemotion
+
+pub struct DotWaveSet { look: Look, text: str, spacing: f32, speed: f32, rest: ui.Color }
+
+pub fn dot_wave_bind(mut p: bloodshot.FilmParams) -> DotWaveSet fails { bloodshot.Error } {
+    let look = bind_look(mut p, Defaults { seconds: 6.0 })?
+    DotWaveSet {
+        look
+        text: words(mut p, "text", "", 120, "Optional headline over the dots")?
+        spacing: amount(mut p, "spacing", 24.0, 14.0, 60.0, "Distance between dots")?
+        speed: amount(mut p, "speed", 1.0, 0.2, 3.0, "How fast the wave moves")?
+        rest: tint(mut p, "rest", bloodshot.mix_color(look.bg, look.ink, if luma(look.bg) > 0.18 { 0.3 } else { 0.1 }), "Colour of a dot at rest; the wave turns it to the accent")?
+    }
+}
+
+pub struct DotWave { priv k: Look, priv text: Block, priv gap: f32, priv speed: f32, priv rest: ui.Color }
+
+pub fn dot_wave_film(s: DotWaveSet) -> bloodshot.Scene<DotWave> needs { std.sys.Env, bloodshot.TextHost } fails { bloodshot.Error } {
+    load_fonts()?
+    let k = s.look
+    let safe = k.safe()
+    let text = fit("text", s.text, Fit { face: k.head, w: safe.w * 0.86, h: safe.h * 0.5, size: if k.tall || k.square { 64.0 } else { 80.0 }, least: 26.0, lead: 1.12, lines: 4 })?
+    film(k, "Dot wave", DotWave { k, text, gap: s.spacing, speed: s.speed, rest: s.rest }, bloodshot.Geometry3D {}, [])?
+}
+
+/// Whole turns in the film nearest to `rate` turns a second, so the loop closes.
+priv fn turns(rate: f32, dur: f32) -> f32 { std.f32.max(1.0, std.f32.floor(rate * dur + 0.5)) * 6.2831853 / dur }
+
+impl bloodshot.Painter for DotWave {
+    fn draw(r: DotWave, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        let k = r.k
+        let t = k.clock(sample)
+        let safe = k.safe()
+        let words = r.text.count() > 0
+        let mid_y = if words { safe.y + safe.h / 2.0 } else { k.h / 2.0 }
+        v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            k.ground(mut stage, mut v)
+            k.pose(mut stage, v, t, bloodshot.gpu.LayerTransform {})
+            let cx = k.w / 2.0 + k.w * 0.27 * std.f32.sin(t * turns(0.18 * r.speed, k.dur))
+            let cy = k.h / 2.0 + k.h * 0.2 * std.f32.cos(t * turns(0.27 * r.speed, k.dur))
+            let beat = t * turns(0.95 * r.speed, k.dur)
+            let across = std.f32.floor(k.w / r.gap)
+            let down = std.f32.floor(k.h / r.gap)
+            let x0 = (k.w - (across - 1.0) * r.gap) / 2.0
+            let y0 = (k.h - (down - 1.0) * r.gap) / 2.0
+            for j in 0..down.to_u64() { for i in 0..across.to_u64() {
+                let x = x0 + r.gap * i.to_f32()
+                let y = y0 + r.gap * j.to_f32()
+                let d = std.f32.sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy))
+                let u = 0.5 + 0.5 * std.f32.sin(d * 0.03 - beat)
+                let room: f32 = 1.0
+                if words {
+                    let ex = std.f32.abs(x - k.w / 2.0) / (r.text.w / 2.0 + 44.0)
+                    let ey = std.f32.abs(y - mid_y) / (r.text.h() / 2.0 + 40.0)
+                    room = ui.clamp01((std.f32.max(ex, ey) - 0.86) / 0.3)
+                }
+                let q = (0.06 + 0.4 * u) * r.gap * room
+                if q < 0.3 { continue }
+                let ink = bloodshot.mix_color(r.rest, k.accent, u)
+                stage.light(ui.engine.quad(ui.Rect.new(x - q, y - q, 2.0 * q, 2.0 * q), ui.Rect.zero(), ui.engine.QUAD_RECT, 0u32, q, 0.0, ink, ink, 0.0, 0.0, 0.0, 1.0))
+            } }
+            if words {
+                k.pose(mut stage, v, t, bloodshot.gpu.LayerTransform {})
+                r.text.draw(mut v, mut stage, "text", Setting { x: (k.w - r.text.w) / 2.0, y: mid_y - r.text.h() / 2.0, align: 0.5, ink: k.ink, mark: readable(k.accent, k.bg), t: 9.0 })
+            }
+        }
+    }
+}

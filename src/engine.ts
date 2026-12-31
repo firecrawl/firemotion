@@ -1,0 +1,238 @@
+import { existsSync, mkdirSync } from "node:fs";
+import { dirname, extname, join, resolve } from "node:path";
+import { z } from "zod";
+import { isPreset, PRESETS, type Preset } from "./presets";
+
+export const HOME = resolve(import.meta.dir, "..");
+const BINARY = join(HOME, "engine/bloodshot/target/firemotion");
+/** Settings that name a file, so relative paths mean the caller's folder. */
+const PATHS = new Set(["image", "svg"]);
+
+export type Settings = Record<string, unknown>;
+const Params = z.object({
+  params: z.array(
+    z.object({
+      name: z.string(),
+      type: z.string(),
+      default: z.unknown(),
+      help: z.string(),
+      choices: z.array(z.string()).optional(),
+      min: z.number().nullable(),
+      max: z.number().nullable(),
+    }),
+  ),
+});
+const Lint = z.object({ frames: z.number(), findings: z.record(z.string(), z.number()) });
+export type Made = { file: string; seconds: number; warnings: string[] };
+
+/** A mistake the caller can fix. Shown without a stack trace. */
+export class UserError extends Error {}
+
+const Plain = z.union([z.string(), z.number(), z.boolean()]);
+const Row = z.union([
+  z.object({ label: Plain, value: Plain }).transform((row) => `${row.label}: ${row.value}`),
+  Plain,
+]);
+
+/** The engine takes text, so lists become lines. [{label, value}] is accepted for charts. */
+function asText(name: string, value: unknown, folder: string): string {
+  const rows = z.array(Row).safeParse(value);
+  if (rows.success) return `${rows.data.join("\n")}\n`;
+  const plain = Plain.safeParse(value);
+  if (!plain.success) throw new UserError(`${name}: expected text, a number, true/false or a list`);
+  const text = String(plain.data);
+  return PATHS.has(name) && text !== "" ? resolve(folder, text) : text;
+}
+
+/** Whether an on/off setting, on by default, was turned off. */
+const isOff = (value: unknown) => value === false || value === "false";
+
+async function run(preset: Preset, args: string[]) {
+  if (!existsSync(BINARY)) {
+    throw new UserError("Firemotion isn't built yet. Run: firemotion setup");
+  }
+  const child = Bun.spawn([BINARY, preset, ...args], {
+    cwd: HOME,
+    env: { ...process.env, FIREMOTION_HOME: HOME },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [out, err, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  return { out, err, code };
+}
+
+/** The engine's own words for what went wrong, without its prefix. */
+function reason(err: string, out: string): string {
+  const text = err.trim() || out.trim() || "the engine stopped without saying why";
+  return text.replace(/^(firemotion|bloodshot) error(?: \[[^\]]*\])?: /, "");
+}
+
+export function pickPreset(name: string): Preset {
+  if (isPreset(name)) return name;
+  throw new UserError(`No preset called "${name}". There are: ${Object.keys(PRESETS).join(", ")}`);
+}
+
+/** Every setting of a preset. Colour defaults follow the style, so pass one to see its colours. */
+export async function describe(preset: Preset, style?: string) {
+  const { out, err, code } = await run(preset, [
+    "--params",
+    "--json",
+    ...(style === undefined ? [] : ["--set", `style=${style}`]),
+  ]);
+  if (code !== 0) throw new UserError(reason(err, out));
+  const { params } = Params.parse(JSON.parse(out));
+  return params.map((p) => ({
+    name: p.name,
+    type: p.type,
+    default: p.default,
+    help: p.help,
+    ...(p.choices === undefined || p.choices.length === 0 ? {} : { choices: p.choices }),
+    ...(p.min === null ? {} : { min: p.min }),
+    ...(p.max === null ? {} : { max: p.max }),
+  }));
+}
+
+function sets(settings: Settings, folder: string): string[] {
+  return Object.entries(settings).flatMap(([name, value]) => [
+    "--set",
+    `${name}=${asText(name, value, folder)}`,
+  ]);
+}
+
+const CHECKS: Record<string, string> = {
+  contrast: "some text is hard to read against what is behind it",
+  text_jitter: "moving text shimmers",
+  overflow: "text runs out of its box",
+  overlap: "texts overlap",
+  dropped: "too much on screen: some shapes were left out",
+  gpu_cap: "too much on screen: some shapes were left out",
+  missing_scene_font: "a font is missing",
+};
+
+/** Looks at every frame without drawing it and reports what a viewer would notice. */
+export async function check(
+  preset: Preset,
+  settings: Settings,
+  folder = process.cwd(),
+): Promise<string[]> {
+  const { out, err, code } = await run(preset, ["--lint", "--json", ...sets(settings, folder)]);
+  if (!out.startsWith("{"))
+    throw new UserError(code === 0 ? "the check returned nothing" : reason(err, out));
+  const { frames, findings } = Lint.parse(JSON.parse(out));
+  const dims = preset === "highlight" && !isOff(settings.dim);
+  const found = Object.entries(CHECKS).flatMap(([key, message]) => {
+    // Text passes through low contrast while it fades in; dimmed words in `highlight` stay there.
+    const allowed = key === "contrast" ? (dims ? Infinity : frames / 4) : 0;
+    return (findings[key] ?? 0) > allowed ? [message] : [];
+  });
+  return [...new Set(found)];
+}
+
+function target(file: string, folder: string, allowed: string[]): string {
+  const path = resolve(folder, file);
+  if (!allowed.includes(extname(path).toLowerCase())) {
+    throw new UserError(`The output name must end in ${allowed.join(" or ")}`);
+  }
+  mkdirSync(dirname(path), { recursive: true });
+  return path;
+}
+
+async function make(
+  preset: Preset,
+  settings: Settings,
+  folder: string,
+  path: string,
+  args: string[],
+): Promise<Made> {
+  const start = performance.now();
+  const [made, warnings] = await Promise.all([
+    run(preset, [...args, ...sets(settings, folder)]).then((result) => {
+      if (result.code !== 0) throw new UserError(reason(result.err, result.out));
+      return result;
+    }),
+    // A bad setting is reported by the render itself.
+    check(preset, settings, folder).catch(() => []),
+  ]);
+  if (!existsSync(path)) throw new Error(`no file was written: ${reason(made.err, made.out)}`);
+  return { file: path, seconds: Math.round((performance.now() - start) / 10) / 100, warnings };
+}
+
+const clear = (settings: Settings) => isOff(settings.background);
+
+export async function render(
+  preset: Preset,
+  settings: Settings,
+  file: string,
+  folder = process.cwd(),
+): Promise<Made> {
+  const path = target(
+    file,
+    folder,
+    clear(settings) ? [".mov", ".webm"] : [".mp4", ".mov", ".webm"],
+  );
+  return make(preset, settings, folder, path, [
+    "-o",
+    path,
+    // `check` runs beside the render and reports what matters without blocking it.
+    "--no-verify",
+    ...(clear(settings) ? ["--transparent"] : []),
+  ]);
+}
+
+export async function still(
+  preset: Preset,
+  settings: Settings,
+  file: string,
+  at: number,
+  folder = process.cwd(),
+): Promise<Made> {
+  const path = target(file, folder, [".png"]);
+  return make(preset, settings, folder, path, [
+    "--still",
+    path,
+    "--at",
+    `${at}s`,
+    ...(clear(settings) ? ["--transparent"] : []),
+  ]);
+}
+
+/** One picture of `frames` moments, to judge motion without watching the video. */
+export async function sheet(
+  preset: Preset,
+  settings: Settings,
+  file: string,
+  frames: number,
+  folder = process.cwd(),
+): Promise<Made> {
+  const path = target(file, folder, [".png"]);
+  return make(preset, settings, folder, path, [
+    "--strip",
+    path,
+    "--frames",
+    String(frames),
+    "--cols",
+    "4",
+  ]);
+}
+
+const BLOODSHOT = { url: "https://github.com/anomalyco/bloodshot", commit: "51d990d" };
+
+/** Fetches Bloodshot at the pinned commit when it is missing, then compiles the presets. */
+export async function setup(log: (line: string) => void): Promise<void> {
+  const at = join(HOME, "engine/bloodshot");
+  const step = async (command: string[], cwd = HOME) => {
+    log(command.join(" "));
+    const code = await Bun.spawn(command, { cwd, stdout: 2, stderr: 2 }).exited;
+    if (code !== 0) throw new UserError(`${command[0]} failed`);
+  };
+  if (!existsSync(at)) {
+    await step(["git", "clone", BLOODSHOT.url, at]);
+    await step(["git", "checkout", BLOODSHOT.commit], at);
+  }
+  await step(["./scripts/bloodshot", "setup"], at);
+  await step([join(HOME, "engine/build.sh")]);
+}
