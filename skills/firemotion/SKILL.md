@@ -1,6 +1,6 @@
 ---
 name: firemotion
-description: Make a motion graphic (headline, number, bar chart, highlighted quote, annotated screenshot, typed command, pixel word, dot background, 3D screen, 3D logo) as an MP4 or see-through MOV, landscape, vertical or square. Use when a video needs a graphic, title, chart or cutaway.
+description: Make a motion graphic (headline, number, bar chart, highlighted quote, annotated screenshot, typed command, pixel word, 3D logo) as an MP4 or see-through MOV, landscape, vertical or square. Use when a video needs a graphic, title, chart or cutaway.
 ---
 
 # Firemotion
@@ -23,6 +23,7 @@ Use the MCP tools if they are connected, otherwise the CLI (`src/cli.ts help` in
 
 - One idea per graphic. If it needs two sentences, make two.
 - Mark the words that matter with `*asterisks*`. Mark one phrase, not three.
+- `headline` shows a line or two at a time up close, so keep it to 18 short words. Under about 45 letters looks best.
 - Highlight one bar, the one being talked about.
 - `format: vertical` for Shorts and Reels. The layout is redone for it, so check it separately.
 - Every preset has one fixed look. Pick by content first, then by mood. `accent` is the only colour setting: use it for a brand, the same one across a video.

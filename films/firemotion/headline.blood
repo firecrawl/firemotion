@@ -1,11 +1,12 @@
-/// A headline whose words arrive one by one, with one phrase set apart.
+/// A headline filmed line by line: the camera whips to each line as it lands, pulls back as they lock together, and is
+/// knocked when the marked phrase is struck.
 namespace bloodshot.firemotion
 
 pub struct HeadlineSet { look: Look, text: str, kicker: str, sub: str, align: str, mark: str }
 
 pub fn headline_bind(mut p: bloodshot.FilmParams) -> HeadlineSet fails { bloodshot.Error } {
     HeadlineSet {
-        look: bind_look(mut p, Defaults { seconds: 4.0, world: EMBER })?
+        look: bind_look(mut p, Defaults { seconds: 5.5, world: EMBER })?
         text: words(mut p, "text", "Change one setting. See it move *in seconds*.", 240, "The headline. *Asterisks* set a phrase apart; \\n starts a new line")?
         kicker: words(mut p, "kicker", "", 60, "Small line above")?
         sub: words(mut p, "sub", "", 200, "Smaller line below")?
@@ -14,7 +15,16 @@ pub fn headline_bind(mut p: bloodshot.FilmParams) -> HeadlineSet fails { bloodsh
     }
 }
 
-pub struct Headline { priv k: Look, priv text: Block, priv kicker: Block, priv sub: Block, priv align: f32, priv mark: str }
+pub struct Headline { priv k: Look, priv text: Block, priv kicker: Block, priv sub: Block, priv align: f32, priv mark: str, priv shapes: Vec<bloodshot.DisplayLine>, priv stops: Vec<Stop>, priv lock: f32 }
+
+/// One place the camera stops: the lines it shows, when it is there, and how close it is.
+@derive(Copy)
+struct Stop { from: u64, to: u64, at: f32, zoom: f32 }
+
+/// How long the camera takes to reach a line, and to pull back.
+priv const WHIP: f32 = 0.42
+priv const PULL: f32 = 0.7
+priv const EACH: f32 = 0.07
 
 pub fn headline_film(s: HeadlineSet) -> bloodshot.Scene<Headline> needs { std.sys.Env, bloodshot.TextHost } fails { bloodshot.Error } {
     load_fonts()?
@@ -30,46 +40,166 @@ pub fn headline_film(s: HeadlineSet) -> bloodshot.Scene<Headline> needs { std.sy
     if marked * 2 > text.count() && text.count() > 3 { fail bad("text: more than half the words are marked, so none stands out; mark fewer") }
     let kicker = fit("kicker", s.kicker, Fit { face: BOLD, w: safe.w, h: 28.0, size: 20.0, least: 13.0, lines: 1 })?
     let sub = fit("sub", s.sub, Fit { face: BOOK, w: safe.w, h: safe.h * 0.2, size: 25.0, least: 15.0, lead: 1.3, lines: 3 })?
-    film(k, "Headline", Headline { k, text, kicker, sub, align: if s.align == "center" { 0.5 } else { 0.0 }, mark: s.mark.clone() }, bloodshot.Geometry3D {}, [])?
+    // One line a stop, or two when there are many, so the camera never has to hurry.
+    let group: u64 = if text.lines.len() > 4 { 2 } else { 1 }
+    let stops: Vec<Stop> = []
+    let at: f32 = 0.0
+    let i: u64 = 0
+    while i < text.lines.len() {
+        let to = if i + group < text.lines.len() { i + group } else { text.lines.len() }
+        let w: f32 = 1.0
+        let n: f32 = 0.0
+        for j in i..to { w = std.f32.max(w, text.lines[j].w); n += text.lines[j].words.len().to_f32() }
+        let zoom = std.f32.min(k.w * 0.86 / w, k.h * 0.5 / ((to - i).to_f32() * text.size * lead))
+        stops.push(Stop { from: i, to, at, zoom: std.f32.min(zoom, 2.6) })
+        at += WHIP + 0.2 + 0.1 * n
+        i = to
+    }
+    let lock = if k.push == 0.0 { at * 0.5 } else { at }
+    // Letters as outlines: a font drawn at a new size every frame steps from size to size. A frame holds 4,096
+    // triangles, so many letters get simpler outlines, which are smaller on screen anyway.
+    let shapes: Vec<bloodshot.DisplayLine> = []
+    let rough: f32 = 1.0
+    while true {
+        if rough > 4.0 { fail bad("text has too many letters for its outlines; a headline works up to about 100. Use shorter words, or move the rest to sub") }
+        shapes = []
+        let count: u64 = 0
+        for l in text.lines { for w in l.words {
+            let shape = bloodshot.DisplayLine.shape(w.text, bloodshot.DisplayFace { slot: k.head, size_pt: text.size, shape_scale: .Some(rough) })?
+            count += shape.layout.triangles.len()
+            shapes.push(shape)
+        } }
+        if count <= 3400 { break }
+        rough *= 1.2
+    }
+    film(k, "Headline", Headline { shapes, stops, lock, k, text, kicker, sub, align: if s.align == "center" { 0.5 } else { 0.0 }, mark: s.mark.clone() }, bloodshot.Geometry3D {}, [])?
+}
+
+/// How far line `i` stands from its place in the finished headline before the lines lock together.
+priv fn Headline.apart(r: Headline, i: u64) -> ui.canvas.Pt {
+    if r.k.push == 0.0 { return spot(0.0, 0.0) }
+    let stop: u64 = 0
+    for s in 0..r.stops.len() { if i >= r.stops[s].from { stop = s } }
+    let mid = (r.stops.len() - 1).to_f32() / 2.0
+    spot((if stop % 2 == 0 { -0.22 } else { 0.22 }) * r.k.w, (stop.to_f32() - mid) * r.k.h * 0.5)
+}
+/// The camera's view of stop `s`, `u` of the way through its stay.
+priv fn Headline.view(r: Headline, s: u64, x: f32, y: f32, u: f32) -> Shot {
+    let p = r.stops[s]
+    let line = r.text.size * r.text.lead
+    let off = r.apart(p.from)
+    let lo: f32 = 100000.0
+    let hi: f32 = 0.0
+    for i in p.from..p.to {
+        let left = x + r.align * (r.text.w - r.text.lines[i].w)
+        lo = std.f32.min(lo, left)
+        hi = std.f32.max(hi, left + r.text.lines[i].w)
+    }
+    Shot { x: off.x + (lo + hi) / 2.0, y: off.y + y + (p.from + p.to).to_f32() / 2.0 * line, zoom: p.zoom * (1.0 + 0.05 * u), lean: if s % 2 == 0 { -2.2 } else { 1.8 } }
 }
 
 impl bloodshot.Painter for Headline {
     fn draw(r: Headline, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
         let k = r.k
         let t0 = k.clock(sample)
-        let each: f32 = 0.075
-        let n = r.text.count().to_f32()
-        let t = t0 * k.pace(0.7 + n * each)
+        let struck = r.lock + PULL * 0.7
+        let t = t0 * k.pace(struck + 0.6)
         let safe = k.safe()
         let kick = if r.kicker.count() > 0 { r.kicker.h() + 14.0 } else { 0.0 }
         let below = if r.sub.count() > 0 { r.sub.h() + 20.0 } else { 0.0 }
-        let y = safe.y + (safe.h - kick - r.text.h() - below) / 2.0
-        let runs = r.text.runs(place_x(safe, r.align, r.text.w), y + kick, r.align)
+        let top = safe.y + (safe.h - kick - r.text.h() - below) / 2.0
+        let y = top + kick
+        let x = place_x(safe, r.align, r.text.w)
+        let line = r.text.size * r.text.lead
         let label = r.mark == "label"
-        let hit = if runs.is_empty() { 0.0 } else { flare(t, runs[0].first.to_f32() * each + 0.1) }
+        let whole = Shot { x: k.w / 2.0, y: k.h / 2.0, zoom: 1.0 + k.push * ui.clamp01((t0 - struck) / k.dur) }
+        // A short headline on its own is brought to the middle and up to size.
+        if below == 0.0 && kick == 0.0 && r.text.w < safe.w * 0.7 {
+            whole = Shot { x: x + r.text.w / 2.0, y: y + r.text.h() / 2.0, zoom: whole.zoom * std.f32.min(1.7, std.f32.min(safe.w * 0.78 / r.text.w, safe.h * 0.8 / r.text.h())) }
+        }
+        let shot = whole
+        if k.push > 0.0 {
+            // It opens on the first word alone and draws back to take in the line.
+            let open = r.view(0, x, y, ui.clamp01(t / 0.9))
+            let first = r.text.lines[0].words[0]
+            let near = std.f32.min(open.zoom * 1.7, k.w * 0.92 / first.w)
+            let start = r.apart(0)
+            let word = x + start.x + r.align * (r.text.w - r.text.lines[0].w) + first.w / 2.0
+            shot = Shot { x: word, y: open.y, zoom: near, lean: -4.0 }.to(open, t / 0.55)
+            for s in 1..r.stops.len() {
+                let p = r.stops[s]
+                shot = shot.to(r.view(s, x, y, ui.clamp01((t - p.at) / 1.0)), (t - p.at) / WHIP)
+            }
+            shot = shot.to(whole, (t - r.lock) / PULL)
+        }
+        shot = shot.knocked(t, struck, if k.push > 0.0 { 1.0 } else { 0.0 })
+        let hit = flare(t, struck)
+        // The lines close up as the camera pulls back.
+        let shut = ease_move((t - r.lock) / (PULL * 0.68))
         v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-            k.ground(mut stage, mut v, t0, if r.align > 0.0 { 0.5 } else { 0.3 }, 0.5, hit)
-            let same = bloodshot.gpu.LayerTransform {}
-            if !runs.is_empty() {
-                k.pose(mut stage, v, t0, same)
-                for i in 0..runs.len() {
-                    let b = runs[i].box
-                    let from = runs[i].first.to_f32() * each - 0.15
-                    let seed = i.to_u32() * 31u32 + (if k.stepped { boil(t0) } else { 0u32 })
-                    if label {
-                        let pad = r.text.size * 0.1
-                        swipe(mut stage, ui.Rect.new(b.x - pad, b.y + r.text.size * 0.05, b.w + 2.0 * pad, b.h - r.text.size * 0.1), arrive(t, from, 0.4), if k.paper { 1.6 } else { 0.0 }, k.accent, seed)
-                    } else if r.mark == "underline" {
-                        let pts: Vec<ui.canvas.Pt> = []
-                        for j in 0..9 { pts.push(ui.canvas.Pt { x: b.x + b.w * j.to_f32() / 8.0, y: b.y + r.text.size * (1.04 + 0.025 * jitter(seed, j)) }) }
-                        pen(mut stage, pts, ease_move((t - from - 0.35) / 0.45), std.f32.max(3.0, r.text.size * 0.07), k.accent, seed)
+            k.ground(mut stage, mut v, t0, if r.align > 0.0 { 0.5 } else { 0.36 }, 0.5, hit)
+            if k.backdrop { k.embers(mut stage, shot, t0) }
+            let turned = bloodshot.gpu.LayerTransform { opacity: k.presence(t0), rotate_deg: shot.lean, anchor_x: k.w / 2.0, anchor_y: k.h / 2.0 }
+            let runs = r.text.runs(x, y, r.align)
+            stage.layer_begin(v, turned)
+            for i in 0..runs.len() {
+                let b = runs[i].box
+                let at = struck - 0.05 + 0.12 * i.to_f32()
+                let seed = i.to_u32() * 31u32
+                let c = k.seen(shot, b.x, b.y)
+                let size = r.text.size * shot.zoom
+                if label {
+                    let pad = size * 0.1
+                    swipe(mut stage, ui.Rect.new(c.x - pad, c.y + size * 0.05, b.w * shot.zoom + 2.0 * pad, b.h * shot.zoom - size * 0.1), arrive(t, at, 0.4), 0.0, k.accent, seed)
+                } else if r.mark == "underline" {
+                    let pts: Vec<ui.canvas.Pt> = []
+                    for j in 0..9 { pts.push(spot(c.x + b.w * shot.zoom * j.to_f32() / 8.0, c.y + size * (1.04 + 0.025 * jitter(seed, j)))) }
+                    pen(mut stage, pts, ease_move((t - at) / 0.4), std.f32.max(3.0, size * 0.07), k.accent, seed)
+                }
+            }
+            let marked = if label { on_color(k.accent) } else if r.mark == "color" { k.accent } else { k.ink }
+            let n: u64 = 0
+            let first: u64 = 0
+            let stop: u64 = 0
+            for i in 0..r.text.lines.len() {
+                while stop + 1 < r.stops.len() && i >= r.stops[stop].to { stop += 1; first = n }
+                // A line a layer: outlines are many triangles, and a layer holds only so many.
+                stage.layer_begin(v, turned)
+                let off = r.apart(i)
+                let l = r.text.lines[i]
+                // Up close the line sits in the middle of its slot, so words already there never move over.
+                let left = x + r.align * (r.text.w - l.w) + off.x * (1.0 - shut)
+                let ly = y + i.to_f32() * line + line / 2.0 + off.y * (1.0 - shut)
+                for w in l.words {
+                    let start = (if stop == 0 { 0.0 } else { r.stops[stop].at + WHIP * 0.45 }) + (n - first).to_f32() * EACH
+                    let up = arrive(t, start, 0.42)
+                    n += 1
+                    if up <= 0.0 { continue }
+                    let word = r.shapes[n - 1]
+                    let c = k.seen(shot, left + w.x, ly + word.cap_pt / 2.0 + (1.0 - up) * r.text.size * 0.55)
+                    let size = r.text.size * shot.zoom
+                    // Nothing outside the picture is drawn.
+                    if c.x > k.w + 60.0 || c.x + w.w * shot.zoom < -60.0 || c.y - size > k.h + 60.0 || c.y + size * 0.4 < -60.0 { continue }
+                    // A marked word changes colour letter by letter as the box passes over it.
+                    let gone: f32 = 0.0
+                    for j in 0..runs.len() {
+                        let b = runs[j].box
+                        let mid = left + w.x + w.w / 2.0
+                        if (b.y - y - i.to_f32() * line).abs() > 1.0 || mid < b.x || mid > b.x + b.w { continue }
+                        gone = (arrive(t, struck - 0.05 + 0.12 * j.to_f32(), 0.4) * (b.w + r.text.size * 0.4) - (left + w.x - b.x)) / w.w
+                    }
+                    let spot = bloodshot.DisplaySpot { x: c.x, y: c.y, align: 0.0, scale: shot.zoom, ink: k.ink, alpha: ui.clamp01(up * 1.4) }
+                    if gone <= 0.0 { word.draw(mut stage, spot) } else {
+                        word.draw_with(mut stage, spot) { g, of => bloodshot.GlyphPose { tint: .Some(ui.Color { r: marked.r, g: marked.g, b: marked.b, a: ui.clamp01((gone * of.to_f32() - g.to_f32() - 0.4) * 1.6) }) } }
                     }
                 }
             }
-            k.pose(mut stage, v, t0, same)
-            r.kicker.draw(mut v, mut stage, "kicker", Setting { x: place_x(safe, r.align, r.kicker.w), y, ink: k.accent, mark: k.ink, t, stepped: k.stepped })
-            r.text.draw(mut v, mut stage, "text", Setting { x: place_x(safe, r.align, r.text.w), y: y + kick, align: r.align, ink: k.ink, mark: if label { on_color(k.accent) } else if r.mark == "color" { k.accent } else { k.ink }, t, each, stepped: k.stepped })
-            r.sub.draw(mut v, mut stage, "sub", Setting { x: place_x(safe, r.align, r.sub.w), y: y + kick + r.text.h() + 20.0, align: r.align, ink: k.soft, mark: k.ink, t, at: n * each + 0.1, each: 0.02, stepped: k.stepped })
+            if t > struck {
+                // Small type rides on a layer, so its letters keep one size while the camera drifts.
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: k.presence(t0), sx: shot.zoom, sy: shot.zoom, anchor_x: shot.x, anchor_y: shot.y, tx: k.w / 2.0 - shot.x, ty: k.h / 2.0 - shot.y })
+                r.kicker.draw(mut v, mut stage, "kicker", Setting { x: place_x(safe, r.align, r.kicker.w), y: top, ink: k.accent, mark: k.ink, t, at: struck + 0.1 })
+                r.sub.draw(mut v, mut stage, "sub", Setting { x: place_x(safe, r.align, r.sub.w), y: y + r.text.h() + 20.0, align: r.align, ink: k.soft, mark: k.ink, t, at: struck + 0.2, each: 0.02 })
+            }
         }
     }
 }

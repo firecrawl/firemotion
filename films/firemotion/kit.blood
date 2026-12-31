@@ -29,7 +29,6 @@ pub const STUDIO: u8 = 2u8
 pub const PAPER: u8 = 3u8
 pub const PRINT: u8 = 4u8
 pub const PHOSPHOR: u8 = 5u8
-pub const BOLD_FLAT: u8 = 6u8
 pub const VOXEL: u8 = 7u8
 pub const MIRROR: u8 = 8u8
 
@@ -70,7 +69,6 @@ pub fn bind_look(mut p: bloodshot.FilmParams, d: Defaults) -> Look fails { blood
         else if world == PAPER { (rgb(0xE9DFC9u32), rgb(0x1B1914u32), rgb(0xFBF6E9u32), 0xFFDD3Cu32) }
         else if world == PRINT { (rgb(0xFFC31Fu32), rgb(0x16130Cu32), rgb(0xFFFFFFu32), 0xD9261Cu32) }
         else if world == PHOSPHOR { (rgb(0x020604u32), rgb(0xC4FFD6u32), rgb(0x04110Au32), 0x35F57Eu32) }
-        else if world == BOLD_FLAT { (rgb(0xFF4A08u32), rgb(0xFFF6E8u32), rgb(0xFFFFFFu32), 0xFF4A08u32) }
         else if world == VOXEL { (rgb(0x020618u32), rgb(0xF3F6FFu32), rgb(0x0A0D1Cu32), 0xFF3048u32) }
         else if world == MIRROR { (rgb(0x0B0603u32), rgb(0xFFF3DCu32), rgb(0x120A05u32), 0xFF4A0Au32) }
         else { (rgb(0x0C0A0Au32), rgb(0xFFF3E6u32), rgb(0x1A1615u32), 0xFF5C1Au32) }
@@ -90,7 +88,7 @@ pub fn bind_look(mut p: bloodshot.FilmParams, d: Defaults) -> Look fails { blood
         paper, stepped: paper, backdrop, fades: ending == "fade"
         dur, fps: if fps == "24" { 24u32 } else if fps == "60" { 60u32 } else { 30u32 }
         push: if camera == "push" { 0.055 } else { 0.0 }
-        world, raw, head: if world == PAPER { SERIF } else if world == PRINT { CONDENSED } else if world == PHOSPHOR { MONO } else if world == BOLD_FLAT { DISPLAY } else { HEAVY }
+        world, raw, head: if world == PAPER { SERIF } else if world == PRINT { CONDENSED } else if world == PHOSPHOR { MONO } else { HEAVY }
     }
 }
 
@@ -138,7 +136,6 @@ pub fn Look.ground(k: Look, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot
     else if k.world == PHOSPHOR { k.tube_room(mut stage, t) }
     if k.paper { stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { print_tooth: 0.4, vignette: 0.16, grain: 0.018, grain_seed: 7u32 }) }
     else if k.world == STUDIO { stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { vignette: 0.1, grain: 0.008, grain_seed: 7u32 }) }
-    else if k.world == BOLD_FLAT { stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { vignette: 0.12, grain: 0.01, grain_seed: 7u32 }) }
     else if k.world == GLASS { stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { bloom_threshold: 0.8, bloom_radius_px: 70.0, bloom_intensity: 0.09 + 0.25 * punch, halation_intensity: 0.0, vignette: 0.3, grain: 0.02, grain_seed: 7u32 }) }
     else if k.world == PHOSPHOR { stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { bloom_threshold: 0.35, bloom_radius_px: 26.0, bloom_intensity: 0.34 + 0.3 * punch, halation_intensity: 0.0, ca_px: 1.0, vignette: 0.42, grain: 0.024, grain_seed: 7u32 }) }
     else { stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { bloom_threshold: 0.8, bloom_radius_px: 60.0, bloom_intensity: 0.05 + 0.3 * punch, halation_intensity: 0.0, ca_px: 0.4, vignette: 0.26, grain: 0.016, grain_seed: 7u32 }) }
@@ -159,7 +156,6 @@ priv fn Look.lit(k: Look, u: f32, w: f32, ax: f32, ay: f32, punch: f32) -> ui.Co
         return bloodshot.mix_color(sky, rgb(0x3F6BF0u32), ui.clamp01(0.3 * top + (0.1 + 0.35 * punch) * near * near))
     }
     if k.world == PHOSPHOR { return bloodshot.mix_color(black, bloodshot.mix_color(black, k.accent, 0.035 + 0.05 * punch), near) }
-    if k.world == BOLD_FLAT { return bloodshot.mix_color(bloodshot.mix_color(k.bg, black, 0.22), bloodshot.mix_color(k.bg, rgb(0xFFC27Au32), 0.12), near) }
     if k.world == PRINT { return bloodshot.mix_color(bloodshot.mix_color(k.bg, rgb(0xF08A00u32), 0.45), k.bg, near) }
     if luma(k.bg) > 0.18 {
         let edge = bloodshot.mix_color(k.bg, black, if k.paper { 0.12 } else { 0.07 })
@@ -324,6 +320,47 @@ pub fn Look.pose(k: Look, mut stage: bloodshot.Stage, v: ui.View<bloodshot.Previ
         opacity: at.opacity * k.presence(t), sx: at.sx * z, sy: at.sy * z
         tx: cx + z * (at.anchor_x + at.tx - cx) - at.anchor_x, ty: cy + z * (at.anchor_y + at.ty - cy) - at.anchor_y, ..at
     })
+}
+
+/// Where the camera looks: the point at the middle of the picture, how close it is, and its lean in degrees.
+/// Text is drawn through it at its new size, never stretched, so it stays sharp up close.
+@derive(Copy)
+pub struct Shot { pub x: f32, pub y: f32, pub zoom: f32, pub lean: f32 = 0.0 }
+
+/// The camera on its way from one shot to the next: off fast, a soft stop.
+pub fn Shot.to(a: Shot, b: Shot, u: f32) -> Shot {
+    let e = bloodshot.ease_at(bloodshot.Ease.Bezier { x1: 0.55, y1: 0.0, x2: 0.18, y2: 1.0 }, ui.clamp01(u))
+    Shot { x: mix(a.x, b.x, e), y: mix(a.y, b.y, e), zoom: mix(a.zoom, b.zoom, e), lean: mix(a.lean, b.lean, e) }
+}
+/// Knocked by something landing at `at`: it jumps closer, shakes and settles within half a second.
+pub fn Shot.knocked(a: Shot, t: f32, at: f32, hard: f32) -> Shot {
+    if t < at { return a }
+    let s = t - at
+    // Two frames to get there: a jump in one is a double image.
+    let left = std.f32.exp(-9.0 * s) * ui.clamp01(s / 0.07) * hard
+    Shot { x: a.x + 9.0 * left * std.f32.sin(s * 62.0) / a.zoom, y: a.y + 7.0 * left * std.f32.sin(s * 81.0 + 1.0) / a.zoom, zoom: a.zoom * (1.0 + 0.075 * left), lean: a.lean + 0.5 * left * std.f32.sin(s * 50.0) }
+}
+/// Where a point of the scene lands in the picture.
+pub fn Look.seen(k: Look, s: Shot, x: f32, y: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt { x: k.w / 2.0 + (x - s.x) * s.zoom, y: k.h / 2.0 + (y - s.y) * s.zoom }
+}
+
+/// Embers at many depths. Near ones rush past when the camera moves, which is what makes a move felt on a dark ground.
+pub fn Look.embers(k: Look, mut stage: bloodshot.Stage, s: Shot, t: f32) {
+    let hot = bloodshot.mix_color(k.accent, rgb(0xFFD9A0u32), 0.45)
+    for i in 0..110u64 {
+        let near = 0.5 + 0.5 * jitter(61u32, i)
+        let deep = 0.12 + 0.75 * near * near
+        let wide = k.w * 1.3
+        let high = k.h * 1.3
+        let px = wide * (0.5 + 0.5 * jitter(62u32, i)) - s.x * deep * s.zoom + 14.0 * std.f32.sin(t * 0.9 + i.to_f32())
+        let py = high * (0.5 + 0.5 * jitter(63u32, i)) - s.y * deep * s.zoom - t * (10.0 + 34.0 * near)
+        let x = px - std.f32.floor(px / wide) * wide - k.w * 0.15
+        let y = py - std.f32.floor(py / high) * high - k.h * 0.15
+        let r = 0.9 + 3.4 * deep * deep
+        let glow = (0.25 + 0.75 * deep) * (0.7 + 0.3 * std.f32.sin(t * 3.0 + 2.0 * i.to_f32()))
+        stage.fill_polygon([spot(x - r, y), spot(x, y - r), spot(x + r, y), spot(x, y + r)], hot, glow)
+    }
 }
 
 pub fn ease_out(u: f32) -> f32 { bloodshot.ease_at(bloodshot.Ease.Bezier { x1: 0.16, y1: 1.0, x2: 0.3, y2: 1.0 }, ui.clamp01(u)) }

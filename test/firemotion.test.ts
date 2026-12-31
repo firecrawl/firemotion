@@ -17,24 +17,6 @@ const message = (work: Promise<unknown>) =>
     (error: Error) => error.message,
   );
 
-const wave = async (frame: number) =>
-  (await still("dot-wave", { seconds: 4, fps: "60" }, `w${frame}.png`, frame / 60, folder)).file;
-const likeness = (a: string, b: string) => {
-  const out = Bun.spawnSync([
-    "ffmpeg",
-    "-i",
-    a,
-    "-i",
-    b,
-    "-lavfi",
-    "psnr",
-    "-f",
-    "null",
-    "-",
-  ]).stderr.toString();
-  return Number(/average:([\d.]+)/.exec(out)?.[1]);
-};
-
 const green = (px: Uint8Array) => (px[1] ?? 0) - (px[0] ?? 0);
 // Pixel in the middle of the winning bar, against the same spot before the bar has grown.
 const barColour = async (at: number) => {
@@ -121,17 +103,6 @@ group("content", () => {
     }
   }, 30_000);
 
-  test("dot-wave starts again without a jump", async () => {
-    const [first, last, middle, next] = await Promise.all([
-      wave(0),
-      wave(239),
-      wave(120),
-      wave(121),
-    ]);
-    // Going from the last frame to the first must be no bigger a step than any other.
-    expect(likeness(last, first)).toBeGreaterThan(likeness(middle, next) - 1);
-  });
-
   test("a long command wraps in vertical instead of being refused", async () => {
     const code =
       "$ firemotion render bar-chart --set title=Planets --set format=vertical --set seconds=4";
@@ -173,7 +144,9 @@ group("content", () => {
         check("pixel-word", { format, word: "WWWWWWWW" }),
         check("headline", {
           format,
-          text: "A much longer headline than anyone should write, with a *phrase set apart* near its end",
+          kicker: "New today",
+          sub: "Works with every agent you already use",
+          text: "Developers building agents finally understand *everything* happening across their production systems today",
         }),
       ]),
     );
@@ -202,6 +175,14 @@ group("mistakes get an answer an agent can act on", () => {
       "headline",
       { text: "*Every single word is marked*" },
       /mark fewer/,
+    ],
+    [
+      "a headline with too many letters to draw well",
+      "headline",
+      {
+        text: "Extraordinarily complicated infrastructure requirements disappear completely whenever autonomous engineering agents understand *absolutely everything* happening throughout production",
+      },
+      /too many letters/,
     ],
     ["nested settings", "headline", { text: { a: 1 } }, /text: expected/],
     ["see-through 3D", "logo-3d", { background: false }, /background/],

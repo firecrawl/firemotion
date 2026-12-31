@@ -16,7 +16,6 @@ pub fn main() -> u8 {
                 "big-number" => { let s = big_number_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(big_number_film(s)?, move o) }
                 "highlight" => { let s = highlight_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(highlight_film(s)?, move o) }
                 "code-card" => { let s = code_card_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(code_card_film(s)?, move o) }
-                "dot-wave" => { let s = dot_wave_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(dot_wave_film(s)?, move o) }
                 "pixel-word" => { let s = pixel_word_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(pixel_word_film(s)?, move o) }
                 "annotate" => { let s = annotate_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(annotate_film(s)?, move o) }
                 "logo-3d" => { let s = logo_3d_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(logo_3d_film(s)?, move o) }

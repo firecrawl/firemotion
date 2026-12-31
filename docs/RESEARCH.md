@@ -20,6 +20,22 @@ views only; none were watched.
 The vox.style article supplied the ten moves and timings: label up at least 1.5 s, draw a mark in 8–15 frames,
 build a chart in 1–2 s then pause, push in 5–10%, one accent colour, lay type out again for each shape.
 
+## Camera and motion rules
+
+Searched later the same day. These come from search excerpts, many of them guides written for AI agents. No video was
+studied frame by frame, and the guides disagree: some never move the camera over text, others make it part of the text.
+Moving between lines and stopping to read satisfies both.
+
+- The camera moves for a reason, to the thing that matters. One main movement at a time.
+- One quick move with a soft stop, then hold about 1 s plus 0.25 s a word. A small drift keeps the hold alive.
+- A whip takes 0.3–0.5 s. Blur belongs to fast moves only; settled text is sharp.
+- Parts start and stop a little apart. Strong contrast of speed and size, with one big hit; a shake lasts 0.25–0.4 s.
+
+Sources: givemotion/givemotion (motion-design, kinetic-type), iart-ai/motion-design-skills (shot-composition),
+megomaged/claude-motion-studio (camera-moves), VisualxIntelligence/motion-tools-and-skills (craft-rules),
+PHANTOMTONYT/motion-design-skills (kinetic-typography), winchxyz/motion-studio (motion-craft), motionwritten.com/atlas/camera.
+Ideas and timings only; no code was copied and their licences were not checked.
+
 ## Skill repositories
 
 Ideas, rules and timings only. No code was copied: they are written for HTML, Remotion or After Effects.
@@ -39,9 +55,8 @@ Ideas, rules and timings only. No code was copied: they are written for HTML, Re
 |---|---|---|
 | `bar-chart` | Beacon `bars2d` and `planets` | Bars start at zero, one accent bar, exact values at the end |
 | `pixel-word` | Beacon `pixels` | Any word, not only FAST |
-| `dot-wave` | Beacon `dots` | Loops without a jump |
 | `logo-3d` | The flame test | Slow camera move |
-| `headline` | New | Words arrive one by one, one emphasised phrase |
+| `headline` | New | Camera moves with a reason, one emphasised phrase, one big hit |
 | `big-number` | New; rolling digits is also an idea in Alloy | Count length set by number of digits, long hold |
 | `highlight` | New | Vox document and highlighter |
 | `annotate` | New | Vox pen marks and label |
