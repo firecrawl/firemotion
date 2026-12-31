@@ -59,5 +59,8 @@ Ideas, rules and timings only. No code was copied: they are written for HTML, Re
 | `big-number` | New; rolling digits is also an idea in Alloy | Count length set by number of digits, a close track then one flight back, long hold |
 | `highlight` | New | Vox document and highlighter, the camera follows the marker |
 | `annotate` | New | Vox pen marks and label, the whole picture before the push |
+| `drop` | New | The flat, grainy look of Jordan Scott's film [Butter Fingers](https://www.j-scott.com/butterfingers), from its stills only: one flat ground, shading that breaks into grain, a dry-brush shadow, one object low in empty space. The movement is ours. |
+
+The objects in `drop` are our own, painted by `art/drop.py` (`uv run art/drop.py`). Nothing from the film is copied or included.
 
 No Alloy code or artwork is included, because who owns this product is still an open question.

@@ -104,12 +104,26 @@ group("content", () => {
   }, 30_000);
 
   test("no preset loses its label, or its place, over someone's footage", async () => {
-    const looks = ["bar-chart", "highlight", "annotate", "big-number"] as const;
+    const looks = ["bar-chart", "highlight", "annotate", "big-number", "drop"] as const;
     const found = await Promise.all(
       looks.map((name) => check(name, { background: false, format: "vertical" }, folder)),
     );
     expect(found).toEqual(looks.map(() => []));
   });
+
+  test("each thing that falls is a drawing of its own, under any length of text", async () => {
+    const texts = ["Oops", "*Production* is down again and nobody knows why it broke"];
+    const looks = ["clock", "mug", "bulb"].flatMap((object) =>
+      texts.map((text) => ({ object, text, format: "square" })),
+    );
+    expect(await Promise.all(looks.map((s) => check("drop", s, folder)))).toEqual(
+      looks.map(() => []),
+    );
+    const shots = await Promise.all(
+      looks.map((s, i) => still("drop", s, `drop-${i}.png`, 4, folder)),
+    );
+    expect(new Set(await Promise.all(shots.map((s) => hash(s.file)))).size).toBe(looks.length);
+  }, 30_000);
 
   test("bars are drawn with the camera still too", async () => {
     const [before, after] = await Promise.all([barColour(0), barColour(5)]);
@@ -206,6 +220,7 @@ group("mistakes get an answer an agent can act on", () => {
       ["bar-chart", { bars }, /title still shows the sample/],
       ["big-number", { value: "87%" }, /label still shows the sample/],
       ["big-number", { label: "Of teams" }, /value still shows the sample/],
+      ["drop", { object: "mug" }, /text still shows the sample/],
       ["annotate", { image: join(HOME, "assets/sample.png") }, /x, y, w, h still shows the sample/],
     ];
     for (const [preset, settings, why] of mixed) {

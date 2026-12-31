@@ -16,6 +16,7 @@ pub fn main() -> u8 {
                 "big-number" => { let s = big_number_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(big_number_film(s)?, move o) }
                 "highlight" => { let s = highlight_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(highlight_film(s)?, move o) }
                 "pixel-word" => { let s = pixel_word_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(pixel_word_film(s)?, move o) }
+                "drop" => { let s = drop_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(drop_film(s)?, move o) }
                 "annotate" => { let s = annotate_bind(mut p)?; let .Some(o) = p.finish()? else { return 0u8 }; bloodshot.run_scene_cli(annotate_film(s)?, move o) }
                 _ => { std.sys.Stdio.eprintln("no preset called \"$name\""); 2u8 }
             }

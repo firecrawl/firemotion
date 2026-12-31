@@ -56,22 +56,7 @@ pub fn headline_film(s: HeadlineSet) -> bloodshot.Scene<Headline> needs { std.sy
         i = to
     }
     let lock = if k.push == 0.0 { at * 0.5 } else { at }
-    // Letters as outlines: a font drawn at a new size every frame steps from size to size. A frame holds 4,096
-    // triangles, so many letters get simpler outlines, which are smaller on screen anyway.
-    let shapes: Vec<bloodshot.DisplayLine> = []
-    let rough: f32 = 1.0
-    while true {
-        if rough > 4.0 { fail bad("text has too many letters for its outlines; a headline works up to about 100. Use shorter words, or move the rest to sub") }
-        shapes = []
-        let count: u64 = 0
-        for l in text.lines { for w in l.words {
-            let shape = bloodshot.DisplayLine.shape(w.text, bloodshot.DisplayFace { slot: k.head, size_pt: text.size, shape_scale: .Some(rough) })?
-            count += shape.layout.triangles.len()
-            shapes.push(shape)
-        } }
-        if count <= 3400 { break }
-        rough *= 1.2
-    }
+    let shapes = outlines("text", text)?
     film(k, "Headline", Headline { shapes, stops, lock, k, text, kicker, sub, align: if s.align == "center" { 0.5 } else { 0.0 }, mark: s.mark.clone() }, bloodshot.Geometry3D {}, [])?
 }
 

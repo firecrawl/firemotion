@@ -6,6 +6,7 @@ pub const BOOK: u8 = 17u8
 pub const BOLD: u8 = 18u8
 pub const CONDENSED: u8 = 19u8
 pub const SERIF: u8 = 21u8
+pub const CUTOUT: u8 = 20u8
 
 /// The settings every preset has, resolved.
 @derive(Copy)
@@ -26,6 +27,7 @@ pub const GLASS: u8 = 1u8
 pub const STUDIO: u8 = 2u8
 pub const PAPER: u8 = 3u8
 pub const PRINT: u8 = 4u8
+pub const CUT: u8 = 5u8
 pub const VOXEL: u8 = 7u8
 
 /// What a preset may choose for itself before an agent changes it.
@@ -40,10 +42,19 @@ pub fn on_color(c: ui.Color) -> ui.Color { if luma(c) > 0.18 { rgb(0x14130Fu32) 
 pub fn hush(ink: ui.Color, over: ui.Color) -> ui.Color { bloodshot.mix_color(ink, over, if luma(over) > 0.18 { 0.12 } else { 0.62 }) }
 /// `c`, moved towards the text colour when it is too close to `over` to read.
 pub fn readable(c: ui.Color, over: ui.Color) -> ui.Color {
+    let best = c
+    let part: f32 = 0.55
+    // On a middling ground a pale colour has a long way to go.
+    while apart(best, over) < 3.0 && part <= 1.0 {
+        best = bloodshot.mix_color(c, on_color(over), part)
+        part += 0.05
+    }
+    best
+}
+priv fn apart(c: ui.Color, over: ui.Color) -> f32 {
     let a = luma(c) + 0.05
     let b = luma(over) + 0.05
-    let ratio = if a > b { a / b } else { b / a }
-    if ratio >= 3.0 { c } else { bloodshot.mix_color(c, on_color(over), 0.55) }
+    if a > b { a / b } else { b / a }
 }
 pub fn fade(c: ui.Color, a: f32) -> ui.Color { bloodshot.with_alpha(c, c.a * a) }
 pub fn mix(a: f32, b: f32, k: f32) -> f32 { a + (b - a) * k }
@@ -71,6 +82,7 @@ pub fn bind_look(mut p: bloodshot.FilmParams, d: Defaults) -> Look fails { blood
         else if world == STUDIO { (rgb(0xF3F4F6u32), rgb(0x12151Cu32), rgb(0xFFFFFFu32), 0x1F4FE0u32) }
         else if world == PAPER { (rgb(0xE9DFC9u32), rgb(0x1B1914u32), rgb(0xFBF6E9u32), 0xFFDD3Cu32) }
         else if world == PRINT { (rgb(0xFFC31Fu32), rgb(0x16130Cu32), rgb(0xFFFFFFu32), 0xD9261Cu32) }
+        else if world == CUT { (rgb(0x8BCBBEu32), rgb(0x0B2E38u32), rgb(0xF7F0DBu32), 0xB3301Au32) }
         else if world == VOXEL { (rgb(0x020618u32), rgb(0xF3F6FFu32), rgb(0x0A0D1Cu32), 0xFF3048u32) }
         else { (rgb(0x0C0A0Au32), rgb(0xFFF3E6u32), rgb(0x1A1615u32), 0xFF5C1Au32) }
     let raw = tint(mut p, "accent", rgb(accent0), "The one strong colour, for a brand. Leave it out to keep the preset's own")?
@@ -89,7 +101,7 @@ pub fn bind_look(mut p: bloodshot.FilmParams, d: Defaults) -> Look fails { blood
         paper, stepped: paper, backdrop, fades: ending == "fade"
         dur, fps: if fps == "24" { 24u32 } else if fps == "60" { 60u32 } else { 30u32 }
         push: if camera == "push" { 0.055 } else { 0.0 }
-        world, raw, head: if world == PAPER { SERIF } else if world == PRINT { CONDENSED } else { HEAVY }
+        world, raw, head: if world == PAPER { SERIF } else if world == PRINT { CONDENSED } else if world == CUT { CUTOUT } else { HEAVY }
     }
 }
 
@@ -467,6 +479,7 @@ pub fn font_specs() -> Vec<bloodshot.FontSpec> needs { std.sys.Env } {
         bloodshot.FontSpec { slot: BOOK, spec: "$at/fonts/InterDisplay-Medium.ttf" }
         bloodshot.FontSpec { slot: BOLD, spec: "$at/fonts/InterDisplay-Bold.ttf" }
         bloodshot.FontSpec { slot: CONDENSED, spec: "$at/fonts/Anton-Regular.ttf" }
+        bloodshot.FontSpec { slot: CUTOUT, spec: "$at/fonts/LondrinaSolid-Black.ttf" }
         bloodshot.FontSpec { slot: SERIF, spec: "$at/fonts/Gelasio.ttf" }
     ]
 }
@@ -565,6 +578,26 @@ pub fn fit(name: str, text: str, f: Fit) -> Block needs { bloodshot.TextHost } f
         size -= std.f32.max(0.5, size * 0.03)
     }
     fail bad("$name is too long to fit at a readable size; shorten it")
+}
+
+/// Letters as outlines: a font drawn at a new size every frame steps from size to size. A frame holds 4,096
+/// triangles, so many letters get simpler outlines, which are smaller on screen anyway.
+pub fn outlines(name: str, text: Block) -> Vec<bloodshot.DisplayLine> needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let shapes: Vec<bloodshot.DisplayLine> = []
+    let rough: f32 = 1.0
+    while true {
+        if rough > 4.0 { fail bad("$name has too many letters for its outlines; about 100 is the most. Use fewer or shorter words") }
+        shapes = []
+        let count: u64 = 0
+        for l in text.lines { for w in l.words {
+            let shape = bloodshot.DisplayLine.shape(w.text, bloodshot.DisplayFace { slot: text.face, size_pt: text.size, shape_scale: .Some(rough) })?
+            count += shape.layout.triangles.len()
+            shapes.push(shape)
+        } }
+        if count <= 3400 { break }
+        rough *= 1.2
+    }
+    shapes
 }
 
 pub fn put(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, text: str, x: f32, y: f32, size: f32, face: u8, ink: ui.Color) {

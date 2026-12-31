@@ -10,6 +10,7 @@ export const PRESETS = {
     "Textured paper. The camera follows a highlighter over the *marked words*, then shows the whole page. Quotes, documents, articles.",
   annotate:
     "Yellow halftone print. Shows the whole picture, then pushes fast to one spot, circles it in red pen and names it. Screenshots, charts, maps, photos.",
+  drop: "Flat, grainy cut-outs on teal. An alarm clock, a mug of coffee or a light bulb falls, hits the floor and loses a part; a few hand-cut words drop in after it. Something went wrong, a deadline, an idea, a playful title.",
   "pixel-word":
     "3D voxel stage. A toy of glossy cubes is struck, bursts, and the rubble builds a word of up to 8 characters while the camera swings round. A punchline or intro.",
 } as const;

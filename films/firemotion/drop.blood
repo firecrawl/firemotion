@@ -1,0 +1,227 @@
+/// A thing falls, hits the floor, loses a part and comes to rest; the words drop in after it. Flat, grainy cut-outs
+/// painted by art/drop.py. The look was studied from Jordan Scott's film Butter Fingers; every drawing here is our own.
+namespace bloodshot.firemotion
+
+pub struct DropSet { look: Look, text: str, object: str }
+
+pub fn drop_bind(mut p: bloodshot.FilmParams) -> DropSet fails { bloodshot.Error } {
+    DropSet {
+        look: bind_look(mut p, Defaults { seconds: 4.5, world: CUT })?
+        text: words(mut p, "text", "The deadline *slipped*", 60, "A few words on what went wrong, or landed. *Asterisks* mark the word in the accent colour")?
+        object: pick(mut p, "object", "clock", ["clock", "mug", "bulb"], "What falls: an alarm clock (time, deadlines), a mug of coffee (accidents, mornings) or a light bulb (ideas)")?
+    }
+}
+
+pub struct Drop {
+    priv k: Look, priv text: Block, priv shapes: Vec<bloodshot.DisplayLine>, priv hull: Vec<ui.canvas.Pt>, priv bit: Vec<ui.canvas.Pt>
+    priv crumbs: Vec<ui.Color>, priv spills: bool, priv held: Held, priv behind: bool, priv floor: f32, priv side: f32, priv top: f32, priv room: f32
+}
+
+const LANDS: f32 = 0.72
+const SPEAKS: f32 = 1.22
+
+/// Where the loose part sits on the thing before the fall (its middle, in units of the sheet, and its turn), and the
+/// turns at which the thing and the part each lie flat on the floor.
+@derive(Copy)
+priv struct Held { x: f32, y: f32, deg: f32, flat: f32, part: f32 }
+
+/// Convex outlines as art/drop.py prints them, in units of the sheet they are painted on.
+priv fn hulls(object: str) -> (Vec<ui.canvas.Pt>, Vec<ui.canvas.Pt>) {
+    if object == "mug" {
+        ([spot(0.263, 0.106), spot(0.257, 0.133), spot(0.23, 0.157), spot(0.203, 0.167), spot(-0.247, 0.2), spot(-0.262, 0.189), spot(-0.289, 0.129), spot(-0.308, -0.048), spot(-0.288, -0.149), spot(-0.001, -0.317), spot(0.048, -0.317), spot(0.229, -0.176), spot(0.244, -0.154)],
+         [spot(0.36, 0.129), spot(0.336, 0.179), spot(-0.221, 0.005), spot(-0.302, -0.067), spot(-0.314, -0.126), spot(-0.264, -0.176), spot(-0.1, -0.148)])
+    } else if object == "bulb" {
+        ([spot(0.331, 0.046), spot(0.321, 0.089), spot(0.26, 0.143), spot(-0.12, 0.178), spot(-0.202, 0.15), spot(-0.269, 0.084), spot(-0.298, -0.039), spot(-0.272, -0.121), spot(-0.197, -0.196), spot(-0.109, -0.221), spot(0.286, -0.028), spot(0.308, -0.011)],
+         [spot(0.25, 0.088), spot(0.207, 0.105), spot(0.002, 0.129), spot(-0.164, 0.05), spot(-0.145, -0.131), spot(-0.045, -0.124), spot(0.071, -0.074), spot(0.145, -0.017)])
+    } else {
+        ([spot(0.239, 0.194), spot(0.223, 0.211), spot(-0.067, 0.3), spot(-0.091, 0.294), spot(-0.213, 0.048), spot(-0.253, -0.158), spot(-0.228, -0.202), spot(-0.051, -0.283), spot(0.062, -0.244), spot(0.144, -0.163), spot(0.209, -0.061)],
+         [spot(0.15, 0.19), spot(0.131, 0.21), spot(-0.229, 0.024), spot(-0.252, 0.0), spot(-0.155, -0.081), spot(0.04, -0.124), spot(0.074, -0.112), spot(0.143, 0.038)])
+    }
+}
+
+pub fn drop_film(s: DropSet) -> bloodshot.Scene<Drop> needs { std.sys.Env, bloodshot.TextHost } fails { bloodshot.Error } {
+    load_fonts()?
+    let k = s.look
+    let safe = k.safe()
+    let top = if k.tall { 150.0 } else { 30.0 }
+    let floor: f32 = if k.tall { 716.0 } else if k.square { 478.0 } else { 484.0 }
+    let side: f32 = if k.tall { 430.0 } else if k.square { 310.0 } else { 384.0 }
+    let room = floor - side * 0.66 - top
+    let text = fit("text", s.text, Fit { face: CUTOUT, w: safe.w, h: room, size: if k.tall { 128.0 } else if k.square { 92.0 } else { 118.0 }, least: 34.0, lead: 1.0, lines: if k.tall { 4 } else { 3 } })?
+    if text.count() == 0 { fail bad("text is empty; say what fell") }
+    let (hull, bit) = hulls(s.object)
+    let at = "${home()}/assets/drop"
+    let crumbs: Vec<ui.Color> = if s.object == "mug" { [rgb(0x46221Bu32), rgb(0x46221Bu32), rgb(0x6B3A24u32), rgb(0xF7F0DBu32)] }
+        else if s.object == "bulb" { [rgb(0xFFC728u32), rgb(0xFFE896u32), rgb(0xF7F0DBu32), rgb(0xE27012u32)] }
+        else { [rgb(0xD64226u32), rgb(0xFFC728u32), rgb(0x0B3E48u32), rgb(0xF7F0DBu32)] }
+    let shapes = outlines("text", text)?
+    let part = if s.object == "mug" { "spoon" } else if s.object == "bulb" { "shard" } else { "bell" }
+    let held = if s.object == "mug" { Held { x: -0.33, y: 0.05, deg: 152.0, flat: 4.2, part: 342.7 } } else if s.object == "bulb" { Held { x: -0.0278, y: -0.1578, deg: 0.0, flat: 5.3, part: 366.7 } } else { Held { x: 0.069, y: -0.262, deg: -7.0, flat: 17.0, part: 332.7 } }
+    film(k, "Drop", Drop { k, text, shapes, hull, bit, crumbs, held, behind: s.object != "bulb", spills: s.object == "mug", floor, side, top, room }, bloodshot.Geometry3D {}, [
+        bloodshot.ImageSpec { slot: 1u32, path: "$at/ground.jpg" }, bloodshot.ImageSpec { slot: 2u32, path: "$at/shadow.png" }
+        bloodshot.ImageSpec { slot: 3u32, path: "$at/shine.png" }, bloodshot.ImageSpec { slot: 4u32, path: "$at/${s.object}.png" }
+        bloodshot.ImageSpec { slot: 5u32, path: "$at/$part.png" }, bloodshot.ImageSpec { slot: 6u32, path: "$at/spill.png" }
+    ])?
+}
+
+/// How high something thrown up at `at` is, `long` seconds in the air and `high` at the top.
+priv fn hop(t: f32, at: f32, long: f32, high: f32) -> f32 {
+    let u = (t - at) / long
+    if u <= 0.0 || u >= 1.0 { 0.0 } else { 4.0 * high * u * (1.0 - u) }
+}
+/// How far the lowest point of an outline is below its middle when it is turned.
+priv fn sole(hull: Vec<ui.canvas.Pt>, deg: f32) -> f32 {
+    let c = std.f32.cos(radians(deg))
+    let s = std.f32.sin(radians(deg))
+    let low: f32 = -10.0
+    for p in hull { low = std.f32.max(low, p.x * s + p.y * c) }
+    low
+}
+/// Straight from one value to the next, for a turn that only changes when something is hit.
+priv fn leg(t: f32, a: f32, b: f32, from: f32, to: f32) -> f32 { mix(from, to, ui.clamp01((t - a) / (b - a))) }
+
+/// A painted sheet at `x`, `y`, `w` wide. It is drawn mid-layer, so none of it is lost while it is out of the picture.
+priv fn Drop.sheet(r: Drop, mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, t: f32, s: Shot, slot: u32, x: f32, y: f32, w: f32, h: f32, deg: f32, alpha: f32) {
+    if alpha <= 0.003 || w <= 0.5 { return }
+    let k = r.k
+    if deg == 0.0 && s.lean == 0.0 {
+        k.scene(mut stage, v, t, s, alpha)
+        stage.image(slot, k.box(s, ui.Rect.new(x - w / 2.0, y - h / 2.0, w, h)), 1.0)
+        return
+    }
+    let p = k.held(s, x, y)
+    let mx = k.w / 2.0
+    let my = k.h / 2.0
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: k.presence(t) * alpha, rotate_deg: deg + s.lean, anchor_x: mx, anchor_y: my, tx: p.x - mx, ty: p.y - my })
+    stage.image(slot, ui.Rect.new(mx - w * s.zoom / 2.0, my - h * s.zoom / 2.0, w * s.zoom, h * s.zoom), 1.0)
+}
+
+impl bloodshot.Painter for Drop {
+    fn draw(r: Drop, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        let k = r.k
+        let t0 = k.clock(sample)
+        let letters = r.text.lines.len().to_f32() * 0.1 + 0.03 * 20.0
+        let t = t0 * k.pace(SPEAKS + letters + 0.4)
+        let side = r.side
+        let floor = r.floor
+        let bx = k.w / 2.0 - side * 0.1
+        // It hangs for a moment, then falls faster and faster; each bounce is shorter than the last.
+        let b1 = LANDS + 0.42
+        let b2 = b1 + 0.24
+        let b3 = b2 + 0.13
+        let u = ui.clamp01((t - 0.16) / (LANDS - 0.16))
+        let high = if k.tall { 560.0 } else { 440.0 }
+        let up = if t < LANDS { high * (1.0 - u * u) } else { hop(t, LANDS, 0.42, side * 0.3) + hop(t, b1, 0.24, side * 0.09) + hop(t, b2, 0.13, side * 0.025) }
+        let flat = r.held.flat
+        let deg = if t < LANDS { leg(t, 0.0, LANDS, -250.0, -98.0) } else if t < b1 { leg(t, LANDS, b1, -98.0, flat - 16.0) } else if t < b2 { leg(t, b1, b2, flat - 16.0, flat + 5.0) }
+            else { flat + 5.0 * std.f32.exp(-5.0 * (t - b2)) * std.f32.cos((t - b2) * 15.0) }
+        let by = floor - up - sole(r.hull, deg) * side
+        // The loose part comes along until the hit throws it off, and is thrown further.
+        let on = turned(spot(r.held.x * side, r.held.y * side), deg, spot(0.0, 0.0))
+        let off = turned(spot(r.held.x * side, r.held.y * side), -98.0, spot(0.0, 0.0))
+        let away = spot(bx + off.x, floor - sole(r.hull, -98.0) * side + off.y)
+        let c1 = LANDS + 0.6
+        let c2 = c1 + 0.3
+        let c3 = c2 + 0.15
+        let lift = hop(t, LANDS, 0.6, side * 0.75) + hop(t, c1, 0.3, side * 0.16) + hop(t, c2, 0.15, side * 0.04)
+        let gone = side * (if k.w > k.h { 0.78 } else { 0.5 })
+        let px = if t < LANDS { bx + on.x } else if t < c1 { leg(t, LANDS, c1, away.x, bx + 0.74 * gone) } else if t < c2 { bx + leg(t, c1, c2, 0.74, 0.94) * gone } else { bx + leg(t, c2, c3, 0.94, 1.0) * gone }
+        let spin = if t < LANDS { deg + r.held.deg } else if t < c1 { leg(t, LANDS, c1, r.held.deg - 98.0, r.held.part - 30.0) } else if t < c2 { leg(t, c1, c2, r.held.part - 30.0, r.held.part + 6.0) } else { r.held.part + 6.0 * std.f32.exp(-7.0 * (t - c2)) * std.f32.cos((t - c2) * 20.0) }
+        let bit = side * 0.467
+        let rest = floor + 5.0 - sole(r.bit, spin) * bit
+        let py = if t < LANDS { by + on.y } else { (if t < c1 { leg(t, LANDS, c1, away.y, rest) } else { rest }) - lift }
+
+        // The camera falls with it, takes the hit, then draws back to where the words will land.
+        let near: f32 = if k.tall { 1.35 } else { 1.55 }
+        let whole = Shot { x: k.w / 2.0, y: k.h / 2.0, zoom: 1.0 + k.push * ui.clamp01((t0 - SPEAKS) / k.dur) }
+        let shot = whole
+        if k.push > 0.0 {
+            let low = floor + 46.0 - k.h / 2.0 / near
+            let follow = Shot { x: bx + side * 0.1, y: std.f32.min(low, mix(low - high * 0.8, low, u * u)), zoom: near }
+            shot = follow.knocked(t, LANDS, 1.0).to(whole, (t - b1) / 0.62)
+        }
+        shot = Shot { lean: 0.0, ..shot }
+        v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            if k.backdrop {
+                stage.fill_polygon([spot(0.0 - k.w, 0.0 - k.h), spot(k.w * 2.0, 0.0 - k.h), spot(k.w * 2.0, k.h * 2.0), spot(0.0 - k.w, k.h * 2.0)], k.bg, 1.0)
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+                let wide = std.f32.max(1200.0, std.f32.max(k.w, k.h) * 1.5)
+                stage.image(1u32, k.box(shot, ui.Rect.new(k.w / 2.0 - wide / 2.0, k.h / 2.0 - wide / 2.0, wide, wide)), 1.0)
+                stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { print_tooth: 0.6, vignette: 0.12, grain: 0.012, grain_seed: 7u32 })
+            }
+            // Pale streaks burst out along the floor; the shadow gathers as the thing comes down.
+            let burst = arrive(t, LANDS, 0.45)
+            let close = 1.0 - ui.clamp01(up / (side * 1.3))
+            let wide = side * 0.68
+            r.sheet(mut stage, v, t0, shot, 3u32, bx + side * 0.06, floor + 4.0, wide * 2.3 * (0.25 + 0.75 * burst), wide * 0.23, 0.0, ui.clamp01(burst * 3.0))
+            if r.spills {
+                let run = ease_out((t - b1) / 0.9)
+                r.sheet(mut stage, v, t0, shot, 6u32, bx - side * (0.3 + 0.24 * run), floor + 3.0, side * 0.56 * run, side * 0.075, 0.0, ui.clamp01(run * 4.0))
+            }
+            r.sheet(mut stage, v, t0, shot, 2u32, bx, floor + 1.0, wide * (0.4 + 0.6 * close), wide * 0.1 * (0.5 + 0.5 * close), 0.0, close * close)
+            if t >= LANDS {
+                let near_floor = 1.0 - ui.clamp01(lift / (side * 0.8))
+                r.sheet(mut stage, v, t0, shot, 2u32, px, floor + 6.0, bit * 0.62 * (0.4 + 0.6 * near_floor), bit * 0.05, 0.0, near_floor * near_floor)
+            }
+            if r.behind { r.sheet(mut stage, v, t0, shot, 5u32, px, py, bit, bit, spin, 1.0) }
+            r.sheet(mut stage, v, t0, shot, 4u32, bx, by, side, side, deg, 1.0)
+            if !r.behind { r.sheet(mut stage, v, t0, shot, 5u32, px, py, bit, bit, spin, 1.0) }
+            // Crumbs fly, fall where they fall, and stay.
+            if t > LANDS {
+                k.scene(mut stage, v, t0, shot)
+                let s = t - LANDS
+                for i in 0..26u64 {
+                    let vx = 330.0 * jitter(41u32, i)
+                    let vy = 230.0 + 190.0 * jitter(42u32, i)
+                    let fly = 2.0 * vy / 1500.0
+                    let q = std.f32.min(s, fly)
+                    let x = bx + side * 0.12 * jitter(43u32, i) + vx * q * (if k.w > k.h { 1.7 } else { 1.0 })
+                    let y = floor + 6.0 + 9.0 * jitter(44u32, i) - (vy * q - 750.0 * q * q)
+                    let c = k.seen(shot, x, y)
+                    let size = (2.3 + 1.3 * jitter(45u32, i)) * shot.zoom
+                    let turn = 9.0 * q * jitter(46u32, i)
+                    let pts: Vec<ui.canvas.Pt> = []
+                    for j in 0..5u64 {
+                        let a = turn + 1.2566371 * j.to_f32()
+                        let far = size * (1.0 + 0.3 * jitter(47u32, i * 5 + j))
+                        pts.push(spot(c.x + far * std.f32.cos(a), c.y + far * 0.8 * std.f32.sin(a)))
+                    }
+                    stage.fill_polygon(pts, r.crumbs[i % r.crumbs.len()], 1.0)
+                }
+            }
+            // The words: cut letters that never quite line up, dropped in one by one.
+            if t < SPEAKS { return }
+            let line = r.text.size * r.text.lead
+            let y = r.top + std.f32.max(0.0, (r.room - r.text.h()) * 0.5)
+            let n: u64 = 0
+            let before: u64 = 0
+            for i in 0..r.text.lines.len() {
+                k.scene(mut stage, v, t0, shot)
+                let l = r.text.lines[i]
+                let left = (k.w - l.w) / 2.0
+                // Only the first line has room above it to fall through.
+                let far: f32 = if i == 0 { 1.1 } else { 0.28 }
+                for w in l.words {
+                    let word = r.shapes[n]
+                    let first = before
+                    let seed = n.to_u32() * 13u32 + 5u32
+                    n += 1
+                    before += word.layout.clusters.len()
+                    let c = k.seen(shot, left + w.x, y + i.to_f32() * line + line / 2.0 + word.cap_pt / 2.0)
+                    let size = r.text.size * shot.zoom
+                    let ink = if w.marked { k.accent } else { k.ink }
+                    word.draw_with(mut stage, bloodshot.DisplaySpot { x: c.x, y: c.y, align: 0.0, scale: shot.zoom, ink }) { g, of =>
+                        let s = t - SPEAKS - 0.03 * (first + g).to_f32()
+                        let fall = ui.clamp01(s / 0.2)
+                        let air = 1.0 - fall * fall
+                        bloodshot.GlyphPose {
+                            dy: size * (0.05 * jitter(seed, g) - far * air) - hop(s, 0.2, 0.17, size * 0.09)
+                            rot_rad: 0.085 * jitter(seed + 1u32, g) + 0.7 * air * jitter(seed + 2u32, g)
+                            alpha: if s < 0.0 { 0.0 } else { ui.clamp01(s / 0.06) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
