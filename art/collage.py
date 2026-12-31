@@ -2,15 +2,16 @@
 # requires-python = ">=3.12"
 # dependencies = ["numpy==2.3.5", "pillow==12.0.0"]
 # ///
-"""Makes the papers of the `collage` preset in assets/collage: a creased pale sheet and an old printed map.
+"""Makes the papers of the `collage` preset in assets/collage: a creased pale sheet, an old printed map, a column of
+old newsprint and the lines that turn a photo into an engraving.
 
-Run: uv run art/collage.py. The sample portrait there is of nobody: it was made with GPT Image 2.6.
+Run: uv run art/collage.py. The sample portrait there is of nobody. It and the lamp were made with GPT Image 2.6.
 """
 
 import pathlib
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 OUT = pathlib.Path(__file__).parent.parent / "assets/collage"
 rng = np.random.default_rng(11)
@@ -51,11 +52,11 @@ def creased(n):
     light = np.clip((dx + dy) * 3.2, -1, 1)
     light = np.asarray(Image.fromarray(light).resize((n, n), Image.Resampling.BICUBIC), np.float32)
     fibre = cloud(n, 2.2) - 0.5
-    return light * 0.17 + (cloud(n, 420) - 0.5) * 0.08 + fibre * 0.05
+    return light * 0.11 + (cloud(n, 420) - 0.5) * 0.08 + fibre * 0.05
 
 
 def paper(n=2400):
-    tone = np.array([232, 230, 226], np.float32) / 255
+    tone = np.array([246, 245, 242], np.float32) / 255
     rgb = tone * (1 + creased(n))[..., None]
     Image.fromarray((np.clip(rgb, 0, 1) * 255).astype(np.uint8)).save(OUT / "paper.jpg", quality=84)
 
@@ -89,7 +90,54 @@ def chart(n=1000):
     Image.fromarray((np.clip(rgb, 0, 1) * 255).astype(np.uint8)).save(OUT / "map.jpg", quality=86)
 
 
+STORY = """The lamp was lit a little after nine and nobody in the room said a word. It had failed on every night that
+week and there was no reason to think that this one would be different. The wire glowed red and then white and then it
+held. Someone counted the minutes aloud. At forty they stopped counting and went to fetch the others from the yard.
+What they had made was small and plain and it would be some years before the street had one on every corner. The notes
+kept that evening are short. They give the time and the thickness of the wire and the name of the person who wound it.
+The papers did not print that name. It was found much later at the back of a drawer with the drawings and the bills."""
+
+
+def news(w=1000, h=1400):
+    """Two worn columns of a newspaper that never existed."""
+    face = pathlib.Path(__file__).parent.parent / "fonts/Gelasio.ttf"
+    font, big = ImageFont.truetype(str(face), 31), ImageFont.truetype(str(face), 40)
+    page = Image.new("L", (w, h), 255)
+    pen = ImageDraw.Draw(page)
+    story = STORY.split() * 3
+    for left in (30, 520):
+        pen.text((left, 20), "A LIGHT THAT HELD", fill=0, font=big)
+        y = 84
+        while y < h - 30:
+            line = []
+            while story and pen.textlength(" ".join([*line, story[0]]), font=font) < 440:
+                line.append(story.pop(0))
+            gap = (440 - sum(pen.textlength(word, font=font) for word in line)) / max(1, len(line) - 1)
+            x = left
+            for word in line:
+                pen.text((x, y), word, fill=0, font=font)
+                x += pen.textlength(word, font=font) + gap
+            y += 39
+    ink = 1 - np.asarray(page, np.float32) / 255
+    n = max(w, h)
+    worn = np.clip((cloud(n, 7) + 0.7 * cloud(n, 90) - 0.55) * 3, 0, 1)[:h, :w]
+    a = (ink * worn)[..., None]
+    rgb = 1 - a * (1 - np.array([46, 44, 42]) / 255)
+    Image.fromarray((rgb * 255).astype(np.uint8)).save(OUT / "news.jpg", quality=84)
+
+
+def hatch(n=1600):
+    """Slanting lines that swell and wander. Mixed with a photo and hardened, they are thick in its shadows, thin in its lights."""
+    y, x = np.mgrid[0:n, 0:n].astype(np.float32)
+    bend = 20 * (cloud(n, 520) - 0.5) + 2.5 * (cloud(n, 60) - 0.5)
+    line = 0.5 + 0.5 * np.sin((x * 0.80 + y * 0.60 + bend) * 2 * np.pi / 13)
+    a = np.clip(line + 0.25 * (cloud(n, 6) - 0.5), 0, 1)
+    Image.fromarray((a * 255).astype(np.uint8)).save(OUT / "hatch.jpg", quality=90)
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     paper()
     chart()
+    news()
+    hatch()

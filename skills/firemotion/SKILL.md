@@ -17,7 +17,7 @@ Use the MCP tools if they are connected, otherwise the CLI (`src/cli.ts help` in
 - A claim: `headline`. A claim with one number: `big-number`. Several numbers: `bar-chart`.
 - Someone else's words: `highlight`. Evidence you have a picture of: `annotate`.
 - Something went wrong, a deadline, an idea, or a playful title: `drop`. Pick the `object` that fits the words: clock for time, mug for accidents or mornings, bulb for ideas. Two to five words look best.
-- A person, product or place the video is about, and you have a photo: `collage`. Set `x` and `y` to the eyes, or the most telling part, and check them on a still. Use a photo you have the right to use, at least 1000 pixels wide.
+- A person, product or place the video is about, and you have a photo: `collage`. Set `x` and `y` to the eyes, or the most telling part, and check them on a still. Set `next` for the second page (2 or 3 short lines, one phrase in *stars*) and `cutout` for the object in its corner, on plain white; leave `next` out to end on the collage. A photo with a pale, plain background engraves best. Use pictures you have the right to use, at least 1000 pixels wide.
 - See-through over footage: set `background` to false and save as `.mov` (2D only).
 
 ## Making it good

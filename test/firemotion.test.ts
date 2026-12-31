@@ -120,6 +120,14 @@ group("content", () => {
     expect(await Promise.all(looks.map((s) => check("collage", s, folder)))).toEqual(
       looks.map(() => []),
     );
+    const page = { ...words, next: "What agents\\nreally *need*", cutout: image };
+    const pages = ["landscape", "vertical", "square"].map((format) => ({ ...page, format }));
+    expect(await Promise.all(pages.map((s) => check("collage", s, folder)))).toEqual(
+      pages.map(() => []),
+    );
+    expect(await message(still("collage", { ...page, cutout: "nope.png" }, "no.png", 1, folder))).toMatch(
+      /can't read the image/,
+    );
     expect(await message(still("collage", { ...words, image: "nope.png" }, "no.png", 1, folder))).toMatch(
       /can't read the image/,
     );

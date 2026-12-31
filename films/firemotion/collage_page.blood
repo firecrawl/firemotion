@@ -1,0 +1,202 @@
+/// The second shot of `collage`: a printed page the camera whips across to. A thin serif with its key words in a heavy
+/// italic, a yellow disc, a red pencil, old newsprint, and the photo again as an engraving.
+namespace bloodshot.firemotion
+
+/// Where things are on the page, from its top left corner.
+@derive(Copy)
+pub struct Spread { pub room: ui.Rect, pub person: ui.Rect, pub thing: ui.Rect, pub news: ui.Rect, pub red: ui.canvas.Pt, pub r: f32 }
+
+pub fn spread(k: Look) -> Spread {
+    if k.tall { Spread { room: ui.Rect.new(44.0, 126.0, 440.0, 296.0), person: ui.Rect.new(176.0, 440.0, 330.0, 372.0), thing: ui.Rect.new(18.0, 628.0, 204.0, 271.0), news: ui.Rect.new(-26.0, 560.0, 250.0, 350.0), red: spot(66.0, 866.0), r: 128.0 } }
+    else if k.square { Spread { room: ui.Rect.new(36.0, 32.0, 440.0, 196.0), person: ui.Rect.new(238.0, 238.0, 282.0, 270.0), thing: ui.Rect.new(22.0, 296.0, 178.0, 236.0), news: ui.Rect.new(-24.0, 262.0, 210.0, 294.0), red: spot(58.0, 494.0), r: 104.0 } }
+    else { Spread { room: ui.Rect.new(84.0, 62.0, 516.0, 262.0), person: ui.Rect.new(612.0, 84.0, 316.0, 372.0), thing: ui.Rect.new(66.0, 336.0, 158.0, 210.0), news: ui.Rect.new(-20.0, 338.0, 226.0, 316.0), red: spot(66.0, 508.0), r: 112.0 } }
+}
+
+/// Everything printed soaks into the paper. The white of a `photo` leaves no trace.
+priv fn Collage.print(r: Collage, mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, t: f32, s: Shot, dx: f32 = 0.0, dy: f32 = 0.0, photo: bool = false) {
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform {
+        opacity: r.k.presence(t), rotate_deg: s.lean, anchor_x: r.k.w / 2.0, anchor_y: r.k.h / 2.0, tx: dx * s.zoom, ty: dy * s.zoom
+        blend: if !r.k.backdrop { bloodshot.gpu.LayerBlend.Normal } else if photo { bloodshot.gpu.LayerBlend.Darken } else { bloodshot.gpu.LayerBlend.Multiply }
+    })
+}
+priv fn worn(mut stage: bloodshot.Stage, size: f32, by: f32, seed: u32) {
+    stage.layer_effect(bloodshot.gpu.LayerEffect.turbulent_displace(bloodshot.gpu.NoiseField { scale_x_px: size, scale_y_px: size, seed, octaves: 3u32 }, by, by, bloodshot.gpu.BlurEdge.Transparent))
+}
+priv fn disc(mut stage: bloodshot.Stage, c: ui.canvas.Pt, r: f32, ink: ui.Color) {
+    let pts: Vec<ui.canvas.Pt> = []
+    for i in 0..72u64 {
+        let q = 6.2831853 * i.to_f32() / 72.0
+        pts.push(spot(c.x + r * std.f32.cos(q), c.y + r * std.f32.sin(q)))
+    }
+    stage.fill_polygon(pts, ink, 1.0)
+}
+/// Takes the white out of the open layer, leaving its ink.
+priv fn unpaper(mut stage: bloodshot.Stage) {
+    stage.layer_effect(bloodshot.gpu.LayerEffect.luma_key(bloodshot.gpu.LumaKey { level: 1.0, tolerance: 0.03, feather: 0.8 }))
+}
+/// Keeps the open layer inside `b`, with an uneven printed edge.
+priv fn printed_in(mut stage: bloodshot.Stage, b: ui.Rect) {
+    stage.layer_effect(bloodshot.gpu.LayerEffect.mask(bloodshot.gpu.Mask { shape: bloodshot.gpu.MaskShape.RoundedBox, half_width_px: b.w, half_height_px: b.h, center_x_px: b.x * 2.0 + b.w, center_y_px: b.y * 2.0 + b.h }))
+}
+
+/// The page at `x` across the desk. `s` is the time since the camera set off for it.
+pub fn Collage.page(r: Collage, mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, t0: f32, g0: f32, shot: Shot, x: f32, s: f32) {
+    let k = r.k
+    let p = r.spread
+    let live = boil(t0) * 13u32
+    if k.backdrop {
+        // The new sheet lies over the old one, stitched down both sides.
+        k.scene(mut stage, v, t0, shot)
+        let side = std.f32.max(k.w, k.h) * 1.5
+        let edge = x - k.w * 0.13
+        stage.image_clipped(1u32, k.box(shot, ui.Rect.new(edge, (k.h - side) / 2.0, side, side)), k.box(shot, ui.Rect.new(edge, 0.0 - k.h, side, k.h * 3.0)), 1.0, false)
+        stage.layer_effect(bloodshot.gpu.LayerEffect.drop_shadow(bloodshot.gpu.DropShadow { radius_px: 16.0, dx_px: -5.0, dy_px: 4.0, tint: ui.Color { a: 0.4, ..rgb(0x120E08u32) } }))
+        r.smear(mut stage, g0, x + k.w / 2.0, k.h / 2.0)
+        r.print(mut stage, v, t0, shot)
+        for i in 0..180u64 {
+            let y = k.h / 2.0 + ((i % 90).to_f32() - 45.0) * 13.0
+            let q = k.seen(shot, (if i < 90 { edge + 15.0 } else { x + k.w - 11.0 }) + 1.2 * jitter(4u32, i), y)
+            let z = shot.zoom
+            if q.x < -20.0 || q.x > k.w + 20.0 || q.y < -20.0 || q.y > k.h + 20.0 { continue }
+            let lean = 1.6 * jitter(9u32, i)
+            stage.fill_polygon([spot(q.x - 5.5 * z, q.y - (1.1 + lean) * z), spot(q.x + 5.5 * z, q.y + (lean - 1.1) * z), spot(q.x + 5.5 * z, q.y + (lean + 1.1) * z), spot(q.x - 5.5 * z, q.y + (1.1 - lean) * z)], k.ink, 0.85)
+            stage.fill_polygon([spot(q.x - 1.0 * z, q.y - 4.0 * z), spot(q.x + 1.0 * z, q.y - 4.0 * z), spot(q.x + 1.0 * z, q.y + 4.0 * z), spot(q.x - 1.0 * z, q.y + 4.0 * z)], k.ink, 0.7)
+        }
+        r.smear(mut stage, g0, x + k.w / 2.0, k.h / 2.0)
+    }
+    // Old newsprint, then a red disc over its corner.
+    if k.backdrop {
+        r.print(mut stage, v, t0, shot)
+        let b = k.box(shot, ui.Rect.new(x + p.news.x, p.news.y, p.news.w, p.news.h))
+        stage.image(4u32, b, 0.62)
+        printed_in(mut stage, b)
+        worn(mut stage, 14.0, 3.0, 5u32)
+        r.smear(mut stage, g0, x + p.news.x + p.news.w / 2.0, p.news.y)
+    }
+    let grow = out_back((s - 0.42) / 0.34)
+    if grow > 0.0 {
+        r.print(mut stage, v, t0, shot)
+        disc(mut stage, k.seen(shot, x + p.red.x, p.red.y), p.r * grow * shot.zoom, r.red)
+        worn(mut stage, 9.0, 2.4, 11u32)
+        r.smear(mut stage, g0, x + p.red.x, p.red.y)
+    }
+    r.engraving(mut stage, v, t0, g0, shot, x, s, live)
+    r.page_words(mut stage, v, t0, g0, shot, x, s, live)
+    let rise = s - 0.62
+    if r.cut > 0.0 && rise > 0.0 {
+        let up = 1.0 - ui.clamp01(rise / 0.3)
+        let b = p.thing
+        let w = std.f32.min(b.w, b.h * r.cut)
+        let h = w / r.cut
+        r.print(mut stage, v, t0, Shot { lean: shot.lean + 7.0 * up * up, ..shot }, 0.6 * jitter(live, 4), 230.0 * up * up + 0.6 * jitter(live, 5), true)
+        stage.image(6u32, k.box(shot, ui.Rect.new(x + b.x + (b.w - w) / 2.0, b.y + b.h - h, w, h)), 1.0)
+        stage.layer_effect(bloodshot.gpu.LayerEffect.grade(bloodshot.gpu.LayerGrade { saturation: 0.0, contrast: 1.35, pivot: 0.5, stops: 0.12 }))
+        unpaper(mut stage)
+        r.smear(mut stage, g0, x + b.x + b.w / 2.0, b.y)
+    }
+}
+
+/// A little past full size, then back.
+priv fn out_back(u: f32) -> f32 {
+    if u <= 0.0 { return 0.0 }
+    if u >= 1.0 { return 1.0 }
+    let q = u - 1.0
+    1.0 + 2.7 * q * q * q + 1.7 * q * q
+}
+
+/// The photo as slanting lines, thick in its shadows and thin in its lights: a pale background prints as empty paper.
+priv fn Collage.engraving(r: Collage, mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, t0: f32, g0: f32, shot: Shot, x: f32, s: f32, live: u32) {
+    let k = r.k
+    let b = r.spread.person
+    let at = k.box(shot, ui.Rect.new(x + b.x, b.y, b.w, b.h))
+    r.print(mut stage, v, t0, shot, 0.4 * jitter(live, 1), 0.4 * jitter(live, 2), true)
+    stage.image_clipped(3u32, k.box(shot, ui.Rect.new(x + r.print_at.x, r.print_at.y, r.print_at.w, r.print_at.h)), at, 1.0, false)
+    let side = std.f32.max(b.w, b.h)
+    stage.image_clipped(5u32, k.box(shot, ui.Rect.new(x + b.x, b.y, side, side)), at, 0.3, false)
+    stage.layer_effect(bloodshot.gpu.LayerEffect.grade(bloodshot.gpu.LayerGrade { saturation: 0.0, stops: 0.6 }))
+    stage.layer_effect(bloodshot.gpu.LayerEffect.grade(bloodshot.gpu.LayerGrade { contrast: 4.0, pivot: 0.27 }))
+    stage.layer_effect(bloodshot.gpu.LayerEffect.grade(bloodshot.gpu.LayerGrade { contrast: 2.5, pivot: 0.27, wheels: bloodshot.color.LiftGammaGain { lift: bloodshot.color.Rgb.new(0.02, 0.019, 0.017) } }))
+    unpaper(mut stage)
+    printed_in(mut stage, at)
+    worn(mut stage, 14.0, 3.0, 31u32)
+    r.smear(mut stage, g0, x + b.x + b.w / 2.0, b.y + b.h / 2.0)
+    // A marker over the eyes, and a red pencil down the side of the face.
+    let c = r.eyes_at
+    let go = ui.clamp01((s - 0.85) / 0.22)
+    if go > 0.0 {
+        r.print(mut stage, v, t0, shot)
+        let w = b.w * 0.5
+        swipe(mut stage, k.box(shot, ui.Rect.new(x + c.x - w / 2.0, c.y - b.h * 0.027, w, b.h * 0.055)), go, 2.0, r.sun, 3u32 + live)
+        worn(mut stage, 12.0, 4.0, 8u32 + live)
+        r.smear(mut stage, g0, x + c.x, c.y)
+    }
+    let drawn = ui.clamp01((s - 1.0) / 0.5)
+    if drawn > 0.0 {
+        r.print(mut stage, v, t0, shot)
+        let pts: Vec<ui.canvas.Pt> = []
+        for i in 0..26u64 {
+            let u = i.to_f32() / 25.0
+            let wob = 0.05 * std.f32.sin(u * 13.0 + 0.6) + 0.022 * std.f32.sin(u * 31.0)
+            pts.push(k.seen(shot, x + c.x + b.w * (0.33 + 0.08 * u * u + 0.7 * wob) + 0.7 * jitter(live, i), c.y - b.h * 0.12 + b.h * 0.4 * u + 0.7 * jitter(live + 1u32, i)))
+        }
+        pen(mut stage, pts, drawn, 3.4 * shot.zoom, r.red, 17u32 + live)
+        worn(mut stage, 5.0, 2.6, 9u32 + live)
+        r.smear(mut stage, g0, x + c.x, c.y)
+    }
+}
+
+priv fn Collage.page_words(r: Collage, mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, t0: f32, g0: f32, shot: Shot, x: f32, s: f32, live: u32) {
+    let k = r.k
+    let b = r.next
+    let line = b.size * b.lead
+    let left = x + r.spread.room.x
+    let top = r.spread.room.y + (r.spread.room.h - b.h()) / 2.0
+    // The disc sits behind the last marked words, or the last word of all.
+    let n: u64 = 0
+    let on = spot(0.0, 0.0)
+    let marked = false
+    let under = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    for i in 0..b.lines.len() { for w in b.lines[i].words {
+        if w.marked || !marked { on = spot(left + w.x + w.w * 0.42, top + (i.to_f32() + 0.52) * line) }
+        if w.marked && under.w == 0.0 { under = ui.Rect.new(left + w.x, top + i.to_f32() * line, w.w, line) }
+        else if w.marked && std.f32.abs(under.y - top - i.to_f32() * line) < 1.0 { under = ui.Rect.new(under.x, under.y, left + w.x + w.w - under.x, line) }
+        marked = marked || w.marked
+    } }
+    let grow = out_back((s - 0.3) / 0.36)
+    if grow > 0.0 {
+        r.print(mut stage, v, t0, shot)
+        disc(mut stage, k.seen(shot, on.x, on.y), b.size * 1.16 * grow * shot.zoom, r.sun)
+        worn(mut stage, 9.0, 2.4, 21u32)
+        r.smear(mut stage, g0, on.x, on.y)
+    }
+    let cap = r.next_cap
+    for i in 0..b.lines.len() {
+        k.scene(mut stage, v, t0, shot)
+        for w in b.lines[i].words {
+            let word = r.next_shapes[n]
+            let late = s - 0.34 - 0.07 * n.to_f32() - (if w.marked { 0.08 } else { 0.0 })
+            n += 1
+            if late < 0.0 { continue }
+            let up = 1.0 - ui.clamp01(late / (if w.marked { 0.17 } else { 0.25 }))
+            let c = k.seen(shot, left + w.x, top + i.to_f32() * line + line / 2.0 + cap / 2.0)
+            word.draw_with(mut stage, bloodshot.DisplaySpot { x: c.x, y: c.y, align: 0.0, scale: shot.zoom, ink: k.ink }) { g, of =>
+                // Plain words rise into place; marked ones are stamped.
+                if w.marked { bloodshot.GlyphPose { zoom: 1.0 + 0.3 * up, dy: 0.0 - 10.0 * up } } else { bloodshot.GlyphPose { dy: 34.0 * up * up, alpha: 1.0 - up } }
+            }
+        }
+        r.smear(mut stage, g0, left + b.w / 2.0, top + i.to_f32() * line)
+    }
+    let drawn = ui.clamp01((s - 0.95) / 0.3)
+    if drawn > 0.0 && under.w > 0.0 {
+        r.print(mut stage, v, t0, shot)
+        let pts: Vec<ui.canvas.Pt> = []
+        let y = under.y + line / 2.0 + cap / 2.0 + b.size * 0.09
+        for i in 0..12u64 {
+            let u = i.to_f32() / 11.0
+            pts.push(k.seen(shot, under.x - 6.0 + (under.w * 0.94 + 6.0) * u, y + 3.0 * (1.0 - u) - 2.0 * u + 1.6 * std.f32.sin(u * 7.0) + 0.6 * jitter(live, i + 40)))
+        }
+        pen(mut stage, pts, drawn, 3.0 * shot.zoom, r.red, 27u32 + live)
+        worn(mut stage, 5.0, 2.2, 19u32 + live)
+        r.smear(mut stage, g0, under.x + under.w / 2.0, y)
+    }
+}

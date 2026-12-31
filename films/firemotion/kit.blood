@@ -10,7 +10,8 @@ pub const CUTOUT: u8 = 20u8
 pub const THICK: u8 = 22u8
 pub const ITALIC: u8 = 23u8
 pub const FAT: u8 = 24u8
-pub const ROUND: u8 = 25u8
+pub const FATITALIC: u8 = 25u8
+pub const PAGE: u8 = 26u8
 
 /// The settings every preset has, resolved.
 @derive(Copy)
@@ -88,7 +89,7 @@ pub fn bind_look(mut p: bloodshot.FilmParams, d: Defaults) -> Look fails { blood
         else if world == PAPER { (rgb(0xE9DFC9u32), rgb(0x1B1914u32), rgb(0xFBF6E9u32), 0xFFDD3Cu32) }
         else if world == PRINT { (rgb(0xFFC31Fu32), rgb(0x16130Cu32), rgb(0xFFFFFFu32), 0xD9261Cu32) }
         else if world == CUT { (rgb(0x8BCBBEu32), rgb(0x0B2E38u32), rgb(0xF7F0DBu32), 0xB3301Au32) }
-        else if world == COLLAGE { (rgb(0xE6E4E0u32), rgb(0x23221Du32), rgb(0xFFFFFFu32), 0xFFE72Eu32) }
+        else if world == COLLAGE { (rgb(0xF4F3F0u32), rgb(0x2F2D2Bu32), rgb(0xFFFFFFu32), 0xF5DC38u32) }
         else if world == VOXEL { (rgb(0x020618u32), rgb(0xF3F6FFu32), rgb(0x0A0D1Cu32), 0xFF3048u32) }
         else { (rgb(0x0C0A0Au32), rgb(0xFFF3E6u32), rgb(0x1A1615u32), 0xFF5C1Au32) }
     let raw = tint(mut p, "accent", rgb(accent0), "The one strong colour, for a brand. Leave it out to keep the preset's own")?
@@ -488,8 +489,9 @@ pub fn font_specs() -> Vec<bloodshot.FontSpec> needs { std.sys.Env } {
         bloodshot.FontSpec { slot: CUTOUT, spec: "$at/fonts/LondrinaSolid-Black.ttf" }
         bloodshot.FontSpec { slot: THICK, spec: "$at/fonts/Archivo-ExtraCondensedBlack.ttf" }
         bloodshot.FontSpec { slot: ITALIC, spec: "$at/fonts/FiremotionItalic.ttf" }
-        bloodshot.FontSpec { slot: FAT, spec: "$at/fonts/AbrilFatface-Regular.ttf" }
-        bloodshot.FontSpec { slot: ROUND, spec: "$at/fonts/Poppins-ExtraBold.ttf" }
+        bloodshot.FontSpec { slot: FAT, spec: "$at/fonts/FiremotionPageBlack.ttf" }
+        bloodshot.FontSpec { slot: FATITALIC, spec: "$at/fonts/FiremotionPageItalic.ttf" }
+        bloodshot.FontSpec { slot: PAGE, spec: "$at/fonts/FiremotionPage.ttf" }
         bloodshot.FontSpec { slot: SERIF, spec: "$at/fonts/Gelasio.ttf" }
     ]
 }
@@ -593,7 +595,7 @@ pub fn fit(name: str, text: str, f: Fit) -> Block needs { bloodshot.TextHost } f
 
 /// Letters as outlines: a font drawn at a new size every frame steps from size to size. A frame holds 4,096
 /// triangles, so many letters get simpler outlines, which are smaller on screen anyway.
-pub fn outlines(name: str, text: Block) -> Vec<bloodshot.DisplayLine> needs { bloodshot.TextHost } fails { bloodshot.Error } {
+pub fn outlines(name: str, text: Block, most: u64 = 3400) -> Vec<bloodshot.DisplayLine> needs { bloodshot.TextHost } fails { bloodshot.Error } {
     let shapes: Vec<bloodshot.DisplayLine> = []
     let rough: f32 = 1.0
     while true {
@@ -606,7 +608,7 @@ pub fn outlines(name: str, text: Block) -> Vec<bloodshot.DisplayLine> needs { bl
             count += shape.layout.triangles.len()
             shapes.push(shape)
         } }
-        if count <= 3400 { break }
+        if count <= most { break }
         rough *= 1.2
     }
     shapes

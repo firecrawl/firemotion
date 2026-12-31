@@ -6,7 +6,7 @@ import { isPreset, PRESETS, type Preset } from "./presets";
 export const HOME = resolve(import.meta.dir, "..");
 const BINARY = join(HOME, "engine/bloodshot/target/firemotion");
 /** Settings that name a file, so relative paths mean the caller's folder. */
-const PATHS = new Set(["image", "svg"]);
+const PATHS = new Set(["image", "cutout", "svg"]);
 
 export type Settings = Record<string, unknown>;
 const Params = z.object({
@@ -97,7 +97,7 @@ const SAMPLE: Partial<Record<Preset, { all: string[]; optional: string[] }>> = {
   "big-number": { all: ["value", "label"], optional: [] },
   "bar-chart": { all: ["bars", "title"], optional: ["note"] },
   drop: { all: ["text", "object"], optional: [] },
-  collage: { all: ["image", "title", "text"], optional: [] },
+  collage: { all: ["image", "title", "text"], optional: ["next", "cutout"] },
   annotate: { all: ["image", "x", "y", "w", "h"], optional: ["label"] },
 };
 

@@ -60,9 +60,9 @@ Ideas, rules and timings only. No code was copied: they are written for HTML, Re
 | `highlight` | New | Vox document and highlighter, the camera follows the marker |
 | `annotate` | New | Vox pen marks and label, the whole picture before the push |
 | `drop` | New | The flat, grainy look of Jordan Scott's film [Butter Fingers](https://www.j-scott.com/butterfingers), from its stills only: one flat ground, shading that breaks into grain, a dry-brush shadow, one object low in empty space. The movement is ours. |
-| `collage` | New | Vox paper collage, from one still of a tutorial: torn pieces in different inks, one strip out of line, map paper showing through, charcoal loops, a fat serif over yellow strips. Paper moves 12 times a second, the camera glides |
+| `collage` | New | Vox paper look, from stills of two tutorials. First shot: torn pieces in different inks, one strip out of line, map paper showing through, charcoal loops. Second: a thin condensed Didone with a heavy italic, yellow and red discs, red pencil, newsprint, a stitched edge and the photo as an engraving. Paper moves 12 times a second, the camera glides |
 
-Two [Higgsfield](https://higgsfield.ai/@sanjii/blogs/100-vox-style-motion-graphic) [guides](https://higgsfield.ai/@learnwithkayo/blogs/vox-style-collage-animations-with-claude) to this style were read too. The first pays a video model for every shot; the second makes cutouts with an image model and animates them in code. Neither is used. The sample portrait is of nobody: it was made with GPT Image 2.6. The papers are painted by `art/collage.py`.
+Two [Higgsfield](https://higgsfield.ai/@sanjii/blogs/100-vox-style-motion-graphic) [guides](https://higgsfield.ai/@learnwithkayo/blogs/vox-style-collage-animations-with-claude) to this style were read too. The first pays a video model for every shot; the second makes cutouts with an image model and animates them in code. Neither is used. The sample portrait is of nobody; it and the lamp were made with GPT Image 2.6. The papers are painted by `art/collage.py`. The engraving is made while rendering: slanting lines are mixed into the photo and hardened, so they come out thick in its shadows.
 
 The objects in `drop` are our own, painted by `art/drop.py` (`uv run art/drop.py`). Nothing from the film is copied or included.
 

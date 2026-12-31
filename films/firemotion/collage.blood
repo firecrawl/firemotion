@@ -1,18 +1,21 @@
-/// A photo torn into pieces and pasted back together, with a title on yellow strips: the paper collage of explainer films.
+/// The paper look of explainer films, in two shots. A photo torn into pieces and pasted back together, with a title on
+/// yellow strips; then the camera whips across to a printed page (collage_page.blood).
 /// Any photo works: the pieces, tints and torn edges are made here, from the one picture.
 namespace bloodshot.firemotion
 
-pub struct CollageSet { look: Look, image: str, x: f32, y: f32, zoom: f32, title: str, text: str }
+pub struct CollageSet { look: Look, image: str, x: f32, y: f32, zoom: f32, title: str, text: str, next: str, cutout: str }
 
 pub fn collage_bind(mut p: bloodshot.FilmParams) -> CollageSet fails { bloodshot.Error } {
     CollageSet {
-        look: bind_look(mut p, Defaults { seconds: 5.0, world: COLLAGE })?
+        look: bind_look(mut p, Defaults { seconds: 8.0, world: COLLAGE })?
         image: words(mut p, "image", "", 1024, "Path to a PNG or JPEG: a portrait, an object or a place. Empty uses the sample")?
         x: amount(mut p, "x", 50.0, 0.0, 100.0, "Where the eyes, or the most telling part, are: percent from the left of the picture")?
         y: amount(mut p, "y", 39.0, 0.0, 100.0, "The same, percent from the top")?
         zoom: amount(mut p, "zoom", 1.15, 1.0, 4.0, "How far to crop in on that spot. A face should nearly fill the collage")?
         title: words(mut p, "title", "Lost", 24, "One or two big words, in a fat serif")?
         text: words(mut p, "text", "inventors of\\nthe 1900s", 60, "The rest of the title, on strips of the accent colour. \\n starts a new strip; up to 3")?
+        next: words(mut p, "next", "The women who\\nbuilt *tomorrow*", 90, "What the second page says, 2 or 3 short lines. *Stars* set words in the heavy italic, on a disc of the accent colour. Empty ends on the collage")?
+        cutout: words(mut p, "cutout", "sample", 1024, "Path to a PNG or JPEG of one thing on white, best an old print or a drawing, for the corner of the second page. Empty leaves it out")?
     }
 }
 
@@ -23,6 +26,7 @@ pub struct Collage {
     priv k: Look, priv a: f32, priv pic: ui.Rect, priv area: ui.Rect, priv scraps: Vec<Scrap>
     priv title: Block, priv bars: Vec<Block>, priv shapes: Vec<bloodshot.DisplayLine>, priv inks: Vec<bloodshot.DisplayLine>
     priv words: ui.Rect
+    pub next: Block, pub next_shapes: Vec<bloodshot.DisplayLine>, pub next_cap: f32, pub spread: Spread, pub print_at: ui.Rect, pub eyes_at: ui.canvas.Pt, pub cut: f32, pub red: ui.Color, pub sun: ui.Color
 }
 
 const GREY: u8 = 0u8
@@ -31,6 +35,9 @@ const BROWN: u8 = 2u8
 const DARK: u8 = 3u8
 const CHART: u8 = 4u8
 const PASTED: f32 = 1.2
+/// The least time the collage is held before the camera leaves it, and how long the whip takes.
+const LEAVES: f32 = 3.2
+const ACROSS: f32 = 0.62
 
 priv fn scraps(e: f32) -> Vec<Scrap> {
     [
@@ -47,9 +54,20 @@ priv fn scraps(e: f32) -> Vec<Scrap> {
     ]
 }
 
+/// `c` made paler until `ink` reads on top of it.
+priv fn under_ink(c: ui.Color, ink: ui.Color) -> ui.Color {
+    let pale = c
+    let part: f32 = 0.1
+    while apart(pale, ink) < 4.5 && part <= 1.0 {
+        pale = bloodshot.mix_color(c, rgb(0xFFFFFFu32), part)
+        part += 0.1
+    }
+    pale
+}
+
 priv fn headed(k: Look, title: str, text: str, room: ui.Rect, share: f32) -> (Block, Block) needs { bloodshot.TextHost } fails { bloodshot.Error } {
     let head = fit("title", title, Fit { face: FAT, w: room.w, h: room.h * share, size: if k.square { 104.0 } else { 150.0 }, least: 40.0, lead: 0.94, lines: if k.w > k.h { 2 } else { 1 } })?
-    let rest = fit("text", text, Fit { face: ROUND, w: room.w - 30.0, h: room.h - head.h() - 12.0, size: if k.square { 42.0 } else { 58.0 }, least: 20.0, lead: 1.42, lines: 3 })?
+    let rest = fit("text", text, Fit { face: FATITALIC, w: room.w - 30.0, h: room.h - head.h() - 12.0, size: if k.square { 42.0 } else { 58.0 }, least: 20.0, lead: 1.42, lines: 3 })?
     (head, rest)
 }
 
@@ -70,14 +88,31 @@ pub fn collage_film(s: CollageSet) -> bloodshot.Scene<Collage> needs { std.sys.E
     if s.title.trim() == "" { fail bad("title is empty; give it one or two big words") }
     // A long run of strips takes room from the title.
     let (title, all) = try { headed(k, s.title, s.text, room, 0.55)? } catch { _ => headed(k, s.title, s.text, room, 0.36)? }
-    let shapes = outlines("title", title)?
-    let inks = outlines("text", all)?
+    let shapes = outlines("title", title, 1200)?
+    let inks = outlines("text", all, 1700)?
     let bars: Vec<Block> = []
     for l in all.lines { bars.push(Block { lines: [l.clone()], w: l.w, ..all.clone() }) }
     let at = "${home()}/assets/collage"
-    film(k, "Collage", Collage { k, a, area, pic: ui.Rect.new(left, up, pw, ph), scraps: scraps(eyes), title, bars, shapes, inks, words: room }, bloodshot.Geometry3D {}, [
+    let p = spread(k)
+    // The same photo, further back: the spot asked for stands above the middle.
+    let nw = std.f32.max(p.person.w, p.person.h * a) * (1.0 + (s.zoom - 1.0) * 0.6)
+    let nh = nw / a
+    let nx = std.f32.min(p.person.x, std.f32.max(p.person.x + p.person.w - nw, p.person.x + 0.52 * p.person.w - s.x / 100.0 * nw))
+    let ny = std.f32.min(p.person.y, std.f32.max(p.person.y + p.person.h - nh, p.person.y + 0.38 * p.person.h - s.y / 100.0 * nh))
+    // Its own line breaks are kept: a word is never left alone to make the rest bigger.
+    let split = s.next.replace("\\n", "\n").split("\n").len()
+    let rows: u64 = if split == 1 || split > 3 { 3 } else { split }
+    let next = fit("next", s.next, Fit { face: PAGE, w: p.room.w, h: p.room.h, size: 116.0, least: 34.0, lead: 1.02, lines: rows, accent: FATITALIC })?
+    let next_shapes = if next.count() > 0 { outlines("next", next, 2800)? } else { [] }
+    let next_cap = if next_shapes.is_empty() { 0.0 } else { next_shapes[0].cap_pt }
+    let thing = if s.cutout == "sample" { "${home()}/assets/collage/object.jpg" } else { s.cutout.clone() }
+    let cut = if thing == "" || next.count() == 0 { 0.0 } else { aspect(thing)? }
+    let images: Vec<bloodshot.ImageSpec> = [
         bloodshot.ImageSpec { slot: 1u32, path: "$at/paper.jpg" }, bloodshot.ImageSpec { slot: 2u32, path: "$at/map.jpg" }, bloodshot.ImageSpec { slot: 3u32, path }
-    ], false)?
+        bloodshot.ImageSpec { slot: 4u32, path: "$at/news.jpg" }, bloodshot.ImageSpec { slot: 5u32, path: "$at/hatch.jpg" }
+    ]
+    if cut > 0.0 { images.push(bloodshot.ImageSpec { slot: 6u32, path: thing }) }
+    film(k, "Collage", Collage { k, a, next, next_shapes, next_cap, spread: p, print_at: ui.Rect.new(nx, ny, nw, nh), eyes_at: spot(nx + s.x / 100.0 * nw, ny + s.y / 100.0 * nh), cut, red: rgb(0xE8503Fu32), sun: under_ink(k.raw, k.ink), area, pic: ui.Rect.new(left, up, pw, ph), scraps: scraps(eyes), title, bars, shapes, inks, words: room }, bloodshot.Geometry3D {}, images, false)?
 }
 
 /// The photo in one ink, `stops` lighter or darker, printed in `ink`.
@@ -93,18 +128,33 @@ priv fn printed(mut stage: bloodshot.Stage, tone: u8) {
 /// Close on the pieces as they land, back when the eyes are on.
 priv fn Collage.view(r: Collage, g0: f32) -> Shot {
     let k = r.k
-    let pace = k.pace(PASTED + 1.3)
+    let pace = r.pace()
     let g = g0 * pace
-    let whole = Shot { x: k.w / 2.0, y: k.h / 2.0, zoom: 1.0 + k.push * ui.clamp01((g0 - 1.8 / pace) / k.dur) }
-    if k.push == 0.0 { return whole }
-    let near = if k.tall { 1.35 } else if k.square { 1.55 } else { 1.18 }
-    let come = ui.clamp01(g / PASTED)
-    let close = Shot { x: r.area.x + r.area.w * 0.48, y: r.area.y + r.area.h * 0.47, zoom: near * (1.0 + 0.1 * come), lean: mix(-3.5, -1.0, come) }
-    close.knocked(g, PASTED, 0.8).to(whole, (g - PASTED - 0.16) / 0.55)
+    let whole = Shot { x: k.w / 2.0, y: k.h / 2.0, zoom: 1.0 + 0.5 * k.push * ui.clamp01((g0 - 1.8 / pace) / k.dur) }
+    let leave = r.leaves()
+    let shot = whole
+    if k.push > 0.0 {
+        let near = if k.tall { 1.35 } else if k.square { 1.55 } else { 1.18 }
+        let come = ui.clamp01(g / PASTED)
+        let close = Shot { x: r.area.x + r.area.w * 0.48, y: r.area.y + r.area.h * 0.47, zoom: near * (1.0 + 0.1 * come), lean: mix(-3.5, -1.0, come) }
+        shot = close.knocked(g, PASTED, 0.8).to(whole, (g - PASTED - 0.16) / 0.55)
+    }
+    if r.next.count() == 0 || g < leave { return shot }
+    // The page is never tilted: a tilted layer shows where it ends. Across to it, arriving close on the words; then back to take all of it in.
+    let far = Shot { x: r.across() + k.w / 2.0, y: k.h / 2.0, zoom: 1.0 + k.push * ui.clamp01((g - leave - 1.2) / (k.dur * pace)) }
+    if k.push == 0.0 { return shot.to(far, (g - leave) / ACROSS) }
+    let b = r.spread.room
+    let word = Shot { x: r.across() + b.x + r.next.w / 2.0, y: b.y + b.h / 2.0, zoom: if k.tall { 1.1 } else if k.square { 1.12 } else { 1.34 } }
+    shot.to(word, (g - leave) / ACROSS).to(far, (g - leave - 0.72) / 0.6)
 }
+/// How far to the right the second page lies.
+pub fn Collage.across(r: Collage) -> f32 { r.k.w * 1.22 }
+priv fn Collage.pace(r: Collage) -> f32 { r.k.pace(if r.next.count() == 0 { PASTED + 1.3 } else { LEAVES + 1.6 }) }
+/// When the camera leaves the collage: a little before the middle, once the title has been read.
+priv fn Collage.leaves(r: Collage) -> f32 { std.f32.max(LEAVES, r.k.dur * r.pace() * 0.42) }
 /// Blurs the open layer once, by how far the camera carries the point `x`, `y` while the shutter is open. Left to the
 /// engine, every torn edge would be made again up to 16 times a frame.
-priv fn Collage.smear(r: Collage, mut stage: bloodshot.Stage, g0: f32, x: f32, y: f32) {
+pub fn Collage.smear(r: Collage, mut stage: bloodshot.Stage, g0: f32, x: f32, y: f32) {
     let gap = 0.5 / r.k.fps.to_f32()
     let a = r.k.held(r.view(g0 - gap / 2.0), x, y)
     let b = r.k.held(r.view(g0 + gap / 2.0), x, y)
@@ -179,6 +229,7 @@ priv fn Collage.orbit(r: Collage, mut stage: bloodshot.Stage, v: ui.View<bloodsh
             let at = turned(spot(mid.x + rx * r.area.w * wob * std.f32.cos(q), mid.y + ry * r.area.h * wob * std.f32.sin(q)), lean, mid)
             pts.push(k.seen(s, at.x + 0.5 * jitter(live, i * 3 + j), at.y + 0.5 * jitter(live + 1u32, i * 3 + j)))
         }
+        if pts[0].x < -20.0 { continue }
         pen(mut stage, pts, 1.0, (2.1 + 0.8 * jitter(seed + 5u32, i)) * s.zoom, rgb(0x1C1A17u32), live + i.to_u32())
     }
     stage.layer_effect(bloodshot.gpu.LayerEffect.turbulent_displace(bloodshot.gpu.NoiseField { scale_x_px: 5.0, scale_y_px: 5.0, seed: live, octaves: 2u32 }, 3.0, 3.0, bloodshot.gpu.BlurEdge.Transparent))
@@ -190,7 +241,7 @@ impl bloodshot.Painter for Collage {
         let k = r.k
         // Paper moves 12 times a second. The camera glides.
         let g0 = bloodshot.secs(sample.t_ns)
-        let pace = k.pace(PASTED + 1.3)
+        let pace = r.pace()
         let t0 = k.clock(sample)
         let t = t0 * pace
         let shot = r.view(g0)
@@ -199,23 +250,29 @@ impl bloodshot.Painter for Collage {
             if k.backdrop {
                 stage.fill_polygon([spot(0.0 - k.w, 0.0 - k.h), spot(k.w * 2.0, 0.0 - k.h), spot(k.w * 2.0, k.h * 2.0), spot(0.0 - k.w, k.h * 2.0)], k.bg, 1.0)
                 k.scene(mut stage, v, t0, shot)
-                let side = std.f32.max(k.w, k.h) * 1.5
-                stage.image(1u32, k.box(shot, ui.Rect.new(k.w / 2.0 - side / 2.0, k.h / 2.0 - side / 2.0, side, side)), 1.0)
+                let side = std.f32.max(k.w * 2.0, k.h * 1.5)
+                stage.image(1u32, k.box(shot, ui.Rect.new(k.w * 0.75 - side / 2.0, k.h / 2.0 - side / 2.0, side, side)), 1.0)
                 r.smear(mut stage, g0, k.w / 2.0, k.h / 2.0)
                 stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { print_tooth: 0.45, vignette: 0.14, grain: 0.02, grain_seed: 7u32 })
             }
-            // The loop passes behind the head, then in front.
-            let round = (t - PASTED - 0.2) / 0.6
-            r.orbit(mut stage, v, t0, g0, shot, 0.5, 0.4, 0.66, 0.15, -8.0, 0.0, 0.5, round, 21u32)
-            for i in 0..r.scraps.len() {
-                let s = t - r.scraps[i].at
-                if s < 0.0 { continue }
-                let up = 1.0 - ui.clamp01(s / 0.2)
-                r.scrap(mut stage, v, t0, g0, shot, i, up * up, still)
+            let gone = t - r.leaves()
+            // Once the page covers it the collage is no longer drawn.
+            if r.next.count() == 0 || gone < ACROSS {
+                // The loop passes behind the head, then in front.
+                let round = (t - PASTED - 0.2) / 0.6
+                r.orbit(mut stage, v, t0, g0, shot, 0.5, 0.4, 0.66, 0.15, -8.0, 0.0, 0.5, round, 21u32)
+                for i in 0..r.scraps.len() {
+                    let s = t - r.scraps[i].at
+                    if s < 0.0 { continue }
+                    let up = 1.0 - ui.clamp01(s / 0.2)
+                    r.scrap(mut stage, v, t0, g0, shot, i, up * up, still)
+                }
+                r.orbit(mut stage, v, t0, g0, shot, 0.5, 0.4, 0.66, 0.15, -8.0, 0.5, 1.0, round, 21u32)
+                r.orbit(mut stage, v, t0, g0, shot, 0.46, 0.72, 0.62, 0.1, 7.0, 0.0, 0.5, round - 0.35, 44u32)
+                // Out of sight before the page's own words begin: together they are too many shapes.
+                if r.next.count() == 0 || gone < 0.34 { r.titles(mut stage, v, t, t0, g0, shot) }
             }
-            r.orbit(mut stage, v, t0, g0, shot, 0.5, 0.4, 0.66, 0.15, -8.0, 0.5, 1.0, round, 21u32)
-            r.orbit(mut stage, v, t0, g0, shot, 0.46, 0.72, 0.62, 0.1, 7.0, 0.0, 0.5, round - 0.35, 44u32)
-            r.titles(mut stage, v, t, t0, g0, shot)
+            if r.next.count() > 0 && gone > 0.0 { r.page(mut stage, v, t0, g0, shot, r.across(), gone) }
         }
     }
 }
@@ -264,6 +321,7 @@ priv fn Collage.titles(r: Collage, mut stage: bloodshot.Stage, v: ui.View<bloods
             swipe(mut stage, k.box(shot, ui.Rect.new(bx, by, b.w + 2.0 * pad, high)), go, 1.0, k.raw, i.to_u32() * 9u32 + 2u32)
             stage.layer_effect(bloodshot.gpu.LayerEffect.turbulent_displace(bloodshot.gpu.NoiseField { scale_x_px: 16.0, scale_y_px: 16.0, seed: i.to_u32() + 50u32, octaves: 3u32 }, 5.0, 5.0, bloodshot.gpu.BlurEdge.Transparent))
             stage.layer_effect(bloodshot.gpu.LayerEffect.drop_shadow(bloodshot.gpu.DropShadow { radius_px: 4.0, dx_px: 1.5, dy_px: 3.0, tint: ui.Color { a: 0.28, ..rgb(0x120E08u32) } }))
+            r.smear(mut stage, g0, bx + b.w / 2.0, by)
             k.scene(mut stage, v, t0, shot)
             let first: u64 = 0
             for w in b.lines[0].words {
@@ -277,6 +335,7 @@ priv fn Collage.titles(r: Collage, mut stage: bloodshot.Stage, v: ui.View<bloods
                     bloodshot.GlyphPose { alpha: if go >= 1.0 || go > before + part * (g + 1).to_f32() / of.to_f32() { 1.0 } else { 0.0 } }
                 }
             }
+            r.smear(mut stage, g0, bx + b.w / 2.0, by)
         } else { n += b.lines[0].words.len() }
     }
 }

@@ -27,7 +27,7 @@ MCP, for any client that runs stdio servers:
 | `highlight` | The camera follows a highlighter over a page of text |
 | `annotate` | A fast push into a picture, then a pen mark and label |
 | `drop` | A flat, grainy clock, mug or bulb falls and breaks; hand-cut words drop in |
-| `collage` | A photo is torn up, tinted and pasted back together beside a title on yellow strips |
+| `collage` | A photo is torn up and pasted back together beside a title on yellow strips, then the camera whips to a printed page with the photo as an engraving |
 | `pixel-word` | A 3D toy of glossy cubes bursts and its rubble builds a word |
 
 Where each idea comes from is in `docs/RESEARCH.md`.
