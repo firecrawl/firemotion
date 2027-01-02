@@ -148,7 +148,7 @@ pub struct PixelWord {
     priv ring: bloodshot.MeshId, priv wall: Vec<bloodshot.MeshId>, priv strike: bloodshot.V3, priv toy: f32, priv toy_w: f32, priv wide: f32, priv high: f32, priv rays: u32
 }
 
-pub fn pixel_word_film(s: PixelWordSet) -> bloodshot.Scene<PixelWord> needs { std.sys.Env } fails { bloodshot.Error } {
+pub fn pixel_word_film(s: PixelWordSet) -> bloodshot.Scene<PixelWord> needs { std.sys.Env, std.sys.Stdio } fails { bloodshot.Error } {
     let k = s.look
     if !k.backdrop { fail bad("background: 3D presets can't be see-through") }
     let glyphs: Vec<u64> = []
@@ -233,6 +233,11 @@ pub fn pixel_word_film(s: PixelWordSet) -> bloodshot.Scene<PixelWord> needs { st
         strike, toy, toy_w, wide: cols * S, high: (7 * up).to_f32() * S, rays: s.rays
     }
     // The blur is in the rays, not in repeated drawings.
+    let pace = k.pace(3.2)
+    cue(0.0, "low tense hum, rising")
+    cue(HIT / pace, "explosion of plastic blocks, punchy burst")
+    cue(BUILD / pace, "many plastic bricks clicking into place, quick clacks")
+    cue(DONE / pace, "one last brick snaps in, deep satisfying thud")
     film(k, "Pixel word", move rig, move g, [], false)?
 }
 

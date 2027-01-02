@@ -2,20 +2,16 @@ import { afterAll, describe as group, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { check, describe, HOME, render, still, type Settings } from "../src/engine";
-import { PRESET_NAMES, TRACED, type Preset } from "../src/presets";
+import { check, describe, HOME, still, type Settings } from "../src/engine";
+import { render } from "../src/sound";
+import { PRESET_NAMES, TRACED } from "../src/presets";
+import { hash, message } from "./help";
 
 const folder = mkdtempSync(join(tmpdir(), "firemotion-test-"));
 afterAll(() => rmSync(folder, { recursive: true }));
 
 const names = PRESET_NAMES;
 const flat = names.filter((name) => !TRACED.includes(name));
-const hash = async (file: string) => Bun.hash(await Bun.file(file).arrayBuffer());
-const message = (work: Promise<unknown>) =>
-  work.then(
-    () => "no error",
-    (error: Error) => error.message,
-  );
 
 const green = (px: Uint8Array) => (px[1] ?? 0) - (px[0] ?? 0);
 // Pixel in the middle of the winning bar, against the same spot before the bar has grown.
@@ -87,24 +83,28 @@ group("speed", () => {
 });
 
 group("content", () => {
-  test("a number ends exactly as it was written", async () => {
-    // At rest, a rolled number must equal the same number that never rolled: compare late frames of two lengths.
-    for (const value of ["007", "-3.50", "99.9%", "$1,204,000"]) {
-      const at = (seconds: number, file: string) =>
-        still(
-          "big-number",
-          { value, seconds, ending: "hold", camera: "still", background: false },
-          file,
-          seconds - 0.1,
-          folder,
-        );
-      const [a, b] = await Promise.all([at(4, "n4.png"), at(8, "n8.png")]);
-      expect(await hash(a.file)).toBe(await hash(b.file));
-    }
+  test("the camera over a highlighted page never lurches back", async () => {
+    // A lurch is a frame unlike both its neighbours, whose neighbours are alike: compare each frame with the last two.
+    const { file } = await render("highlight", {}, "glide.mp4", folder);
+    const size = 160 * 90;
+    const filter = ["-vf", "scale=160:90,format=gray", "-f", "rawvideo", "-"];
+    const raw = Bun.spawnSync(["ffmpeg", "-v", "error", "-i", file, ...filter]).stdout;
+    const apart = (a: number, b: number) => {
+      let sum = 0;
+      for (let i = 0; i < size; i++)
+        sum += Math.abs((raw[a * size + i] ?? 0) - (raw[b * size + i] ?? 0));
+      return sum / size;
+    };
+    const steps = Array.from({ length: raw.length / size - 1 }, (_, i) => apart(i, i + 1));
+    const spikes = steps.filter((step, i) => {
+      const near = [steps[i - 2], steps[i - 1], steps[i + 1], steps[i + 2]].map((n) => n ?? step);
+      return i > 60 && step > 1.25 * Math.max(...near.slice(1, 3)) + 0.3;
+    });
+    expect(spikes).toEqual([]);
   }, 30_000);
 
   test("no preset loses its label, or its place, over someone's footage", async () => {
-    const looks = ["bar-chart", "highlight", "annotate", "big-number", "drop", "collage"] as const;
+    const looks = ["bar-chart", "highlight", "annotate", "cut-type", "drop", "collage"] as const;
     const found = await Promise.all(
       looks.map((name) => check(name, { background: false, format: "vertical" }, folder)),
     );
@@ -112,8 +112,12 @@ group("content", () => {
   });
 
   test("a collage works with any photo, wherever its subject is", async () => {
-    const image = join(HOME, "assets/sample.png");
-    const words = { image, title: "Everything", text: "we learned about\\nbuilding for agents\\nthis year" };
+    const image = join(HOME, "test/chart.png");
+    const words = {
+      image,
+      title: "Everything",
+      text: "we learned about\\nbuilding for agents\\nthis year",
+    };
     const looks = ["landscape", "vertical", "square"].flatMap((format) =>
       [0, 100].map((at) => ({ ...words, format, x: at, y: at })),
     );
@@ -125,12 +129,12 @@ group("content", () => {
     expect(await Promise.all(pages.map((s) => check("collage", s, folder)))).toEqual(
       pages.map(() => []),
     );
-    expect(await message(still("collage", { ...page, cutout: "nope.png" }, "no.png", 1, folder))).toMatch(
-      /can't read the image/,
-    );
-    expect(await message(still("collage", { ...words, image: "nope.png" }, "no.png", 1, folder))).toMatch(
-      /can't read the image/,
-    );
+    expect(
+      await message(still("collage", { ...page, cutout: "nope.png" }, "no.png", 1, folder)),
+    ).toMatch(/can't read the image/);
+    expect(
+      await message(still("collage", { ...words, image: "nope.png" }, "no.png", 1, folder)),
+    ).toMatch(/can't read the image/);
   });
 
   test("each thing that falls is a drawing of its own, under any length of text", async () => {
@@ -147,11 +151,25 @@ group("content", () => {
     expect(new Set(await Promise.all(shots.map((s) => hash(s.file)))).size).toBe(looks.length);
   }, 30_000);
 
-  test("a headline's marked words keep their colour until they are struck", async () => {
-    const [plain, coloured] = await Promise.all(
-      ["underline", "color"].map((mark) => still("headline", { mark }, `${mark}.png`, 2.3, folder)),
+  test("folded words of any length stay in the picture", async () => {
+    const texts = ["Hi / *there*", "I / am / so / *very* / glad / that / you / came"];
+    const looks = ["landscape", "vertical", "square"];
+    const words = looks.flatMap((format) => texts.map((text) => ({ text, format })));
+    const found = await Promise.all(words.map((s) => check("fold-type", s, folder)));
+    expect(found.flat()).toEqual([]);
+  }, 30_000);
+
+  test("details anywhere in a picture of any shape are marked and named", async () => {
+    const image = join(HOME, "test/chart.png");
+    const spots =
+      "circle 0 0 8 8 Top corner; underline 40 45 20 10 The middle of it all; arrow 92 92 8 8 The far corner; box 0 90 30 10 Along the bottom";
+    const looks = ["landscape", "vertical", "square"].flatMap((format) => [
+      { format },
+      { format, image, spots, seconds: 9 },
+    ]);
+    expect(await Promise.all(looks.map((s) => check("annotate", s, folder)))).toEqual(
+      looks.map(() => []),
     );
-    expect(await hash(coloured?.file ?? "")).toBe(await hash(plain?.file ?? "no"));
   });
 
   test("bars are drawn with the camera still too", async () => {
@@ -186,100 +204,12 @@ group("content", () => {
       ["landscape", "vertical", "square"].flatMap((format) => [
         check("bar-chart", { title: "Every bar at once", format, bars }),
         check("pixel-word", { format, word: "WWWWWWWW" }),
-        check("headline", {
+        check("fold-type", {
           format,
-          kicker: "New today",
-          sub: "Works with every agent you already use",
-          text: "Developers building agents finally understand *everything* happening across their production systems today",
+          text: "Developers building / agents finally / understand / *everything* / happening across / their systems / today",
         }),
       ]),
     );
     expect(found.flat()).toEqual([]);
   }, 30_000);
-});
-
-group("mistakes get an answer an agent can act on", () => {
-  const cases: [string, Preset, Settings, RegExp][] = [
-    ["unknown setting", "headline", { titel: "x" }, /titel/],
-    ["unknown choice", "headline", { format: "round" }, /format|round/],
-    ["number out of range", "headline", { seconds: 900 }, /seconds/],
-    ["bad colour", "headline", { accent: "reddish" }, /accent|colou?r/i],
-    ["missing picture", "annotate", { image: "nope.png" }, /can't read the image/],
-    ["no bars", "bar-chart", { bars: [] }, /bar/i],
-    ["value that is not a number", "bar-chart", { bars: [{ label: "A", value: "lots" }] }, /lots/],
-    ["far too much text", "headline", { text: "word ".repeat(400) }, /240/],
-    [
-      "a headline with nothing marked",
-      "headline",
-      { text: "Nothing stands out here" },
-      /asterisks/,
-    ],
-    [
-      "a headline that marks everything",
-      "headline",
-      { text: "*Every single word is marked*" },
-      /mark fewer/,
-    ],
-    [
-      "a headline with too many letters to draw well",
-      "headline",
-      {
-        text: "Extraordinarily complicated infrastructure requirements disappear completely whenever autonomous engineering agents understand *absolutely everything* happening throughout production",
-      },
-      /too many letters/,
-    ],
-    ["nested settings", "headline", { text: { a: 1 } }, /text: expected/],
-    ["see-through 3D", "pixel-word", { background: false }, /background/],
-  ];
-  test.concurrent.each(cases)("%s", async (name, preset, settings, expected) => {
-    expect(await message(still(preset, settings, `bad-${name}.png`, 1, folder))).toMatch(expected);
-  });
-
-  test("a preset has one look: colours and type can't be mixed", async () => {
-    for (const name of ["style", "bg", "ink", "font"]) {
-      expect(await message(still("headline", { [name]: "paper" }, "mix.png", 1, folder))).toMatch(
-        name,
-      );
-    }
-  });
-
-  test("your own content is never mixed with the sample's", async () => {
-    const bars = "Ours: 12%; Theirs: 48%";
-    const mixed: [Parameters<typeof render>[0], Record<string, unknown>, RegExp][] = [
-      ["bar-chart", { bars }, /title still shows the sample/],
-      ["big-number", { value: "87%" }, /label still shows the sample/],
-      ["big-number", { label: "Of teams" }, /value still shows the sample/],
-      ["drop", { object: "mug" }, /text still shows the sample/],
-      ["collage", { title: "Who" }, /image, text still shows the sample/],
-      ["annotate", { image: join(HOME, "assets/sample.png") }, /x, y, w, h still shows the sample/],
-    ];
-    for (const [preset, settings, why] of mixed) {
-      expect(await message(render(preset, settings, "mixed.mp4", folder))).toMatch(why);
-    }
-    // The sample's unit must not end up under someone else's title.
-    const at = async (note: Record<string, string>, file: string) =>
-      hash(
-        (await still("bar-chart", { bars, title: "Which is faster?", ...note }, file, 3, folder))
-          .file,
-      );
-    expect(await at({}, "bare.png")).toBe(await at({ note: "" }, "blank.png"));
-  });
-
-  test("a see-through video needs a file type that can hold one", async () => {
-    expect(await message(render("headline", { background: false }, "a.mp4", folder))).toMatch(
-      /\.mov or \.webm/,
-    );
-    const made = await render("headline", { background: false }, "a.mov", folder);
-    const probe = Bun.spawnSync([
-      "ffprobe",
-      "-v",
-      "error",
-      "-show_entries",
-      "stream=pix_fmt",
-      "-of",
-      "csv=p=0",
-      made.file,
-    ]);
-    expect(probe.stdout.toString()).toStartWith("yuva");
-  }, 20_000);
 });

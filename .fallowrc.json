@@ -1,5 +1,16 @@
 {
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
-  "ignorePatterns": ["**/.harness/**"],
-  "ignoreDependencies": ["tsrs", "oxlint", "oxlint-tsgolint", "oxfmt", "fallow"]
+  "ignorePatterns": [
+    "**/.harness/**"
+  ],
+  "ignoreDependencies": [
+    "tsrs",
+    "oxlint",
+    "oxlint-tsgolint",
+    "oxfmt",
+    "fallow",
+    "gsap",
+    "hyperframes",
+    "@remotion/cli"
+  ]
 }

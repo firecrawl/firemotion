@@ -1,0 +1,316 @@
+/// Chunky pixels in flat colours, every shade of them dithered. A phrase flies at you through a swarm, one comes up with the
+/// sun over water, one drops on a chequered floor, and the last slams down over flames. Studied: Mat Voyce's "The Dark Knight".
+namespace bloodshot.firemotion
+
+pub struct DitherSet { look: Look, text: str, swarm: str }
+
+pub fn dither_bind(mut p: bloodshot.FilmParams) -> DitherSet fails { bloodshot.Error } {
+    DitherSet {
+        look: bind_look(mut p, Defaults { seconds: 8.0, world: PIXELS })?
+        text: words(mut p, "text", "No editor / No timeline / No waiting / Just ask", 140, "Two to four phrases split by /, one to three short words each. The last is the punchline and the biggest")?
+        swarm: pick(mut p, "swarm", "cursors", ["cursors", "stars", "bolts"], "What flies past the first phrase")?
+    }
+}
+
+const RUSH: u8 = 0u8
+const SUNRISE: u8 = 1u8
+const FLOOR: u8 = 2u8
+const SLAM: u8 = 3u8
+/// The colours: 0 is the black behind everything.
+const RED: u8 = 1u8
+const WHITE: u8 = 2u8
+const GOLD: u8 = 3u8
+const BLACK: u8 = 0u8
+
+struct Act { kind: u8, at: f32, long: f32, sign: Sign }
+pub struct Dither { priv k: Look, priv acts: Vec<Act>, priv shape: Vec<ui.canvas.Pt>, priv end: f32 }
+
+priv const MELT: f32 = 0.2
+priv const STRIKE: f32 = 0.17
+
+pub fn dither_film(s: DitherSet) -> bloodshot.Scene<Dither> needs { std.sys.Env, std.sys.Stdio, bloodshot.TextHost } fails { bloodshot.Error } {
+    load_fonts()?
+    let k = s.look
+    let w = k.w / CELL
+    let h = k.h / CELL
+    let found: Vec<Vec<str>> = []
+    for phrase in s.text.split("/") {
+        let all: Vec<str> = []
+        for raw in phrase.split(" ") { let one = raw.replace("*", "").upper(); if one.len > 0 { all.push(one) } }
+        if !all.is_empty() { found.push(all) }
+    }
+    if found.len() < 2 { fail bad("text needs at least two phrases split by /, like: No editor / Just ask") }
+    if found.len() > 4 { fail bad("text has ${found.len()} phrases; up to 4 can be followed. Make two videos") }
+    let acts: Vec<Act> = []
+    let at: f32 = 0.0
+    for i in 0..found.len() {
+        let kind = if i == found.len() - 1 { SLAM } else if i == 0 { RUSH } else if i == 1 { SUNRISE } else { FLOOR }
+        let long: f32 = if kind == RUSH { 1.7 } else if kind == SUNRISE { 2.1 } else if kind == FLOOR { 1.95 } else { 1.1 }
+        let high: f32 = if kind == RUSH { 0.46 } else if kind == SUNRISE { 0.4 } else if kind == FLOOR { 0.42 } else { 0.6 }
+        let g = sign(found[i], w * (if kind == SLAM { 0.86 } else { 0.8 }), h * (if k.tall { high * 0.72 } else { high }), HEAVY)?
+        let most: u64 = if k.w > k.h { 14 } else { 8 }
+        let said = joined(found[i], 0, found[i].len())
+        if g.cap < 11.0 { fail bad("text: \"$said\" is too long for pixels this big; use up to three words of up to $most letters") }
+        acts.push(Act { kind, at, long, sign: g })
+        at += long
+    }
+    let shape: Vec<ui.canvas.Pt> = if s.swarm == "stars" { star_shape() }
+        else if s.swarm == "bolts" { [spot(0.15, 0.0 - 1.0), spot(0.0 - 0.6, 0.15), spot(0.0 - 0.05, 0.15), spot(0.0 - 0.25, 1.0), spot(0.6, 0.0 - 0.2), spot(0.05, 0.0 - 0.2), spot(0.5, 0.0 - 1.0)] }
+        else { [spot(0.0 - 0.55, 0.0 - 0.9), spot(0.0 - 0.55, 0.62), spot(0.0 - 0.18, 0.3), spot(0.08, 0.92), spot(0.36, 0.8), spot(0.1, 0.2), spot(0.6, 0.2)] }
+    let pace = hurry(k, at)
+    if pace > 1.5 { fail bad("${found.len()} phrases need about ${std.f32.ceil(at + 1.0).to_u64()} seconds; set seconds higher or use fewer") }
+    for a in acts {
+        let t = a.at / pace
+        if a.kind == RUSH { cue(t, "low rumble and 8-bit whooshes rushing past, louder and louder") }
+        if a.kind == SUNRISE { cue(t, "rising square-wave swell"); cue(t + 0.95 / pace, "sharp digital thunder crack") }
+        if a.kind == FLOOR { cue(t + 0.3 / pace, "heavy blocks landing one after another on a stone floor") }
+        if a.kind == SLAM { cue(t + STRIKE / pace, "massive distorted 8-bit impact, then crackling fire") }
+    }
+    film(k, "Dither", Dither { k, acts, shape, end: at }, bloodshot.Geometry3D {}, [], false, false)?
+}
+priv fn star_shape() -> Vec<ui.canvas.Pt> {
+    let out: Vec<ui.canvas.Pt> = []
+    for i in 0..10u64 {
+        let r: f32 = if i % 2 == 0 { 1.0 } else { 0.42 }
+        let a = 0.6283185 * i.to_f32()
+        out.push(spot(r * std.f32.sin(a), 0.0 - r * std.f32.cos(a)))
+    }
+    out
+}
+
+impl bloodshot.Painter for Dither {
+    fn draw(r: Dither, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        let k = r.k
+        let t0 = k.clock(sample)
+        let t = t0 * hurry(k, r.end)
+        let n: u64 = 0
+        for i in 0..r.acts.len() { if t >= r.acts[i].at { n = i } }
+        let a = r.acts[n]
+        let s = Sheet.new(k, BLACK)
+        r.act(mut s, a, t - a.at, t)
+        if n > 0 && t - a.at < MELT {
+            let was = Sheet.new(k, BLACK)
+            let b = r.acts[n - 1]
+            r.act(mut was, b, t - b.at, t)
+            was.melt(s, (t - a.at) / MELT)
+            s = was
+        }
+        // One flash, every colour turned into its opposite.
+        let hit = if a.kind == SUNRISE { 0.95 } else if a.kind == SLAM { STRIKE } else { 1000.0 }
+        let flip = t - a.at >= hit && t - a.at < hit + 0.075
+        v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            if k.backdrop { stage.fill_polygon([spot(0.0, 0.0), spot(k.w, 0.0), spot(k.w, k.h), spot(0.0, k.h)], if flip { k.ink } else { k.bg }, 1.0) }
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: k.presence(t0) })
+            let inks: Vec<ui.Color> = if flip { [turned_over(k.raw), k.bg, turned_over(k.card)] } else { [k.raw, k.ink, k.card] }
+            s.show(mut v, mut stage, inks)
+        }
+    }
+}
+priv fn turned_over(c: ui.Color) -> ui.Color { ui.Color { r: 1.0 - c.r, g: 1.0 - c.g, b: 1.0 - c.b, a: 1.0 } }
+
+priv fn Dither.act(r: Dither, mut s: Sheet, a: Act, t: f32, all: f32) {
+    if a.kind == RUSH { r.rush(mut s, a, t) }
+    if a.kind == SUNRISE { r.sunrise(mut s, a, t) }
+    if a.kind == FLOOR { r.floor(mut s, a, t) }
+    if a.kind == SLAM { r.slam(mut s, a, t) }
+}
+
+/// Letters with thickness: `deep` copies going `dx`, `dy` a step behind them, and an edge of `rim` cells around it all.
+priv fn carved(mut s: Sheet, g: Sign, at: Stand, deep: u64, dx: f32, dy: f32, side: u8, rim: u8, face: u8, only: Option<u64> = .None) {
+    let ring: Vec<(f32, f32)> = [(0.0 - 1.0, 0.0 - 1.0), (1.0, 0.0 - 1.0), (0.0 - 1.0, 1.0), (1.0, 1.0), (2.0, 0.0), (0.0 - 2.0, 0.0), (0.0, 2.0), (0.0, 0.0 - 2.0)]
+    for i in 0..deep + 1 {
+        let d = (deep - i).to_f32()
+        if i == 0 || i == deep { for q in ring { s.letters(g, Stand { x: at.x + dx * d + q.0, y: at.y + dy * d + q.1, ..at }, 1.0, 1.0, rim, only) } }
+    }
+    for i in 0..deep { let d = (deep - i).to_f32(); s.letters(g, Stand { x: at.x + dx * d, y: at.y + dy * d, ..at }, 1.0, 1.0, side, only) }
+    s.letters(g, at, 1.0, 1.0, face, only)
+}
+
+priv fn Dither.flyer(r: Dither, mut s: Sheet, x: f32, y: f32, size: f32, lean: f32, ink: u8) {
+    let c = std.f32.cos(lean)
+    let d = std.f32.sin(lean)
+    let edge: Vec<ui.canvas.Pt> = []
+    let pts: Vec<ui.canvas.Pt> = []
+    for p in r.shape {
+        pts.push(spot(x + (p.x * c - p.y * d) * size, y + (p.x * d + p.y * c) * size))
+        edge.push(spot(x + (p.x * c - p.y * d) * (size * 1.22 + 0.8), y + (p.x * d + p.y * c) * (size * 1.22 + 0.8)))
+    }
+    s.poly(edge, 1.0, 1.0, BLACK)
+    s.poly(pts, 1.0, if size < 3.0 { 1.0 } else { 0.5 }, ink)
+}
+
+/// A phrase coming out of the dark with a swarm around it. The last of the swarm covers the picture.
+priv fn Dither.rush(r: Dither, mut s: Sheet, a: Act, t: f32) {
+    let w = s.w.to_f32()
+    let h = s.h.to_f32()
+    let long = std.f32.max(w, h)
+    for y in 0..s.h { for x in 0..s.w {
+        let dx = (x.to_f32() - w / 2.0) / w * 2.0
+        let dy = (y.to_f32() - h / 2.0) / h * 2.0
+        let d = (dx * dx + dy * dy) * 0.5
+        s.dot(x, y, d * d * (0.25 + 0.6 * ui.clamp01(t / 1.2)), RED)
+    } }
+    let big = mix(0.1, 1.0, ease_move(t / 0.95)) * (1.0 + 0.1 * std.f32.max(0.0, t - 0.8))
+    for turn in 0..2u64 {
+        if turn == 1 {
+            let at = Stand { x: w / 2.0, y: h / 2.0, size: big, lean: 0.0 - 9.0 * (1.0 - ui.clamp01(t / 0.95)) - 3.0 }
+            carved(mut s, a.sign, at, std.num.min<u64>((big * 7.0).to_u64(), 9), 0.0, 1.0, RED, BLACK, WHITE)
+        }
+        for i in 0..72u64 {
+            let go = (t - 0.25 - 1.15 * (i.to_f32() / 72.0)) * 1.5
+            if go <= 0.0 { continue }
+            let z = 1.0 - go
+            // Half of them pass behind the words, the near ones in front.
+            if z < 0.07 || (z > 0.34) != (turn == 0) { continue }
+            let way = 3.14159265 * jitter(61u32, i)
+            let off = 0.13 + 0.16 * (jitter(62u32, i) * 0.5 + 0.5)
+            let x = w / 2.0 + long * off * std.f32.cos(way) / z
+            let y = h / 2.0 + long * off * std.f32.sin(way) * 0.8 / z
+            r.flyer(mut s, x, y, 3.6 / z * (1.0 + 0.3 * jitter(63u32, i)), jitter(64u32, i) * 1.2 + go * 2.0 * jitter(65u32, i), if i % 3 == 0 { WHITE } else { RED })
+        }
+    }
+    let end = ui.clamp01((t - a.long + 0.42) / 0.42)
+    if end > 0.0 {
+        let size = 3.0 / std.f32.max(0.004, 1.0 - end) * (if end > 0.85 { 3.0 } else { 1.0 })
+        r.flyer(mut s, mix(w * 0.62, w * 0.5, end) + size * 0.16, mix(h * 0.3, h * 0.5, end) - size * 0.1, size, 0.0 - 0.3 * (1.0 - end), RED)
+        if end > 0.93 { for y in 0..s.h { s.row(y, 1.0, RED) } }
+    }
+}
+
+/// The phrase comes up behind the edge of the water with the sun, and lightning finds it.
+priv fn Dither.sunrise(r: Dither, mut s: Sheet, a: Act, t: f32) {
+    let w = s.w.to_f32()
+    let h = s.h.to_f32()
+    let sea = std.f32.floor(h * 0.68)
+    let edge = sea.to_u64()
+    let flood = ui.clamp01(1.0 - t / 0.5)
+    for y in 0..edge { let u = y.to_f32() / sea; s.row(y, std.f32.max(u * u * 1.02, flood * 1.1), RED) }
+    for i in 0..70u64 {
+        let x = ((jitter(71u32, i) * 0.5 + 0.5) * w).to_u64()
+        let y = ((jitter(72u32, i) * 0.5 + 0.5) * sea * 0.6).to_u64()
+        if flood < 0.3 && cloud(73u32, i.to_f32() * 3.0, t * 3.0) > 0.35 { s.dot(x, y, 1.0, if i % 5 == 0 { GOLD } else { WHITE }) }
+    }
+    let up = ease_out(t / 1.5)
+    let big = if w > h { h * 0.37 } else { w * 0.42 }
+    let mid = spot(w / 2.0, sea + big * 0.9 - big * 1.35 * up - 2.0 * t)
+    s.sun(mid, big, big * 0.75, GOLD, WHITE)
+    // Long thin clouds sliding across it.
+    for i in 0..9u64 {
+        let y = sea * (0.12 + 0.09 * i.to_f32())
+        let half = w * (0.16 + 0.12 * (jitter(74u32, i) * 0.5 + 0.5))
+        let x = w / 2.0 + w * 0.5 * jitter(75u32, i) + (if i % 2 == 0 { 9.0 } else { 0.0 - 7.0 }) * t
+        s.poly([spot(x - half, y), spot(x - half * 0.3, y - 2.5), spot(x + half * 0.4, y - 1.5), spot(x + half, y + 1.0), spot(x + half * 0.2, y + 2.5), spot(x - half * 0.5, y + 1.8)], 1.0, 0.45, BLACK)
+    }
+    let rise = pop((t - 0.28) / 0.7)
+    let g = a.sign
+    let y = mix(sea + g.high, sea - g.high / 2.0 - 7.0, rise) - 2.5 * std.f32.max(0.0, t - 0.95)
+    if t > 0.28 {
+        carved(mut s, g, Stand { x: w / 2.0, y, size: 1.0 }, 6, 0.5, 1.0, BLACK, BLACK, WHITE)
+        s.letters(g, Stand { x: w / 2.0, y, size: 1.0 }, 0.0 - 0.5, 1.0, GOLD)
+    }
+    let bolt = t - 0.95
+    if bolt >= 0.0 && bolt < 0.32 && (bolt < 0.14 || bolt > 0.2) {
+        for side in 0..2u64 {
+            let x = w * (if side == 0 { 0.2 } else { 0.83 })
+            let top: f32 = 0.0
+            for i in 0..8u64 {
+                let nx = x + 9.0 * jitter(76u32 + side.to_u32(), i)
+                let foot = sea * (i + 1).to_f32() / 8.0
+                let thick = 2.6 - 0.25 * i.to_f32()
+                s.poly([spot(x - thick, top), spot(x + thick, top), spot(nx + thick * 0.9, foot + 1.0), spot(nx - thick * 0.9, foot + 1.0)], 1.0, 1.0, WHITE)
+                x = nx
+                top = foot
+            }
+        }
+    }
+    // The sea is the sky upside down, broken up by the waves.
+    for y in edge..s.h {
+        let d = (y - edge).to_f32()
+        let from = sea - 1.0 - d * 1.45
+        let sway = (1.2 + d * 0.16) * std.f32.sin(d * 1.15 - t * 7.0) + (1.0 + d * 0.1) * std.f32.sin(d * 0.47 + t * 4.0)
+        for x in 0..s.w {
+            let sx = x.to_f32() + sway
+            let c = if from >= 0.0 && sx >= 0.0 && sx < w { s.at(sx.to_u64(), from.to_u64()) } else { BLACK }
+            s.dot(x, y, 1.1, BLACK)
+            if c != BLACK { s.dot(x, y, 0.86 - 0.5 * d / (h - sea), c) }
+        }
+        if d < 1.0 { s.row(y, 1.0, WHITE) }
+    }
+}
+
+/// The phrase drops letter by letter on to a chequered floor that turns under it.
+priv fn Dither.floor(r: Dither, mut s: Sheet, a: Act, t: f32) {
+    let w = s.w.to_f32()
+    let h = s.h.to_f32()
+    let far = std.f32.floor(h * 0.5)
+    for y in 0..far.to_u64() { s.row(y, 0.25 + 0.9 * y.to_f32() / far, RED) }
+    let turn = 0.35 - 0.3 * t
+    let c = std.f32.cos(turn)
+    let d = std.f32.sin(turn)
+    for y in far.to_u64()..s.h {
+        let down = y.to_f32() - far + 0.6
+        let z = 46.0 / down
+        for x in 0..s.w {
+            let sx = (x.to_f32() + 0.5 - w / 2.0) * z / 62.0
+            let u = sx * c - z * d
+            let v = sx * d + z * c + t * 1.6
+            let one = (std.f32.floor(u * 1.3) + std.f32.floor(v * 1.3) + 4000.0).to_u64() % 2
+            if one == 1 { s.dot(x, y, 0.2 + down / 20.0, WHITE) }
+        }
+    }
+    s.row(far.to_u64(), 1.0, WHITE)
+    let g = a.sign
+    let n = g.count()
+    let foot = h * 0.72
+    // Shadows first, so no letter's shadow falls on its neighbour.
+    for i in 0..n {
+        let (y, _hard) = dropped(t - 0.16 - 0.5 * i.to_f32() / n.to_f32(), h)
+        let (x, half) = g.middle(i)
+        let near = ui.clamp01(1.0 - y / (h * 0.7))
+        s.poly([spot(w / 2.0 + x - half * near - 2.0, foot), spot(w / 2.0 + x + half * near, foot - 3.0), spot(w / 2.0 + x + half * near + 7.0, foot + 2.0), spot(w / 2.0 + x + half * near + 2.0, foot + 6.0), spot(w / 2.0 + x - half * near + 1.0, foot + 5.0)], near, near, BLACK)
+    }
+    for i in 0..n {
+        let (y, hard) = dropped(t - 0.16 - 0.5 * i.to_f32() / n.to_f32(), h)
+        if y > h { continue }
+        carved(mut s, g, Stand { x: w / 2.0, y: foot - g.high / 2.0 - y + hard, size: 1.0 }, 6, 0.8, 0.5, GOLD, BLACK, WHITE, .Some(i))
+    }
+}
+/// How high something let fall is, `t` after it came in, and how hard it has just hit.
+priv fn dropped(t: f32, h: f32) -> (f32, f32) {
+    if t < 0.0 { return (h * 2.0, 0.0) }
+    if t < 0.26 { let u = t / 0.26; return (h * 0.9 * (1.0 - u * u), 0.0) }
+    if t < 0.48 { let u = (t - 0.26) / 0.22; return (h * 0.09 * 4.0 * u * (1.0 - u), 0.0) }
+    if t < 0.6 { let u = (t - 0.48) / 0.12; return (h * 0.02 * 4.0 * u * (1.0 - u), 0.0) }
+    (0.0, 0.0)
+}
+
+/// The last word comes down on white, and the fire under it catches.
+priv fn Dither.slam(r: Dither, mut s: Sheet, a: Act, t: f32) {
+    let w = s.w.to_f32()
+    let h = s.h.to_f32()
+    let since = std.f32.max(0.0, t - STRIKE)
+    let tall = h * (if w > h { 0.5 } else { 0.4 }) * ease_out(since / 0.9) + 3.0
+    for y in 0..s.h { s.row(y, 1.1, WHITE) }
+    for y in (h - tall * 1.15 - 1.0).to_u64()..s.h { for x in 0..s.w {
+        let fx = x.to_f32()
+        let fy = y.to_f32()
+        let lick = 0.72 + 0.42 * cloud(81u32, fx / 15.0, t * 1.9)
+        let u = (fy - (h - tall * lick)) / tall
+        let heat = u * 1.25 + 0.5 * (cloud(82u32, fx / 7.0, fy / 9.0 + t * 7.0) - 0.5)
+        if u > 0.0 { s.dot(x, y, heat, RED); s.dot(x, y, heat * 1.6 - 1.25, GOLD) }
+    } }
+    let down = ui.clamp01(t / STRIKE)
+    let size = mix(4.2, 1.0, down * down) * (1.0 + 0.018 * std.f32.min(since, 4.0))
+    let shake = std.f32.exp(-8.0 * since) * (if t >= STRIKE { 1.0 } else { 0.0 })
+    let at = Stand { x: w / 2.0 - 2.0 + 5.0 * shake * std.f32.sin(since * 70.0), y: h / 2.0 - 4.0 + 5.0 * shake * std.f32.cos(since * 57.0), size, lean: 0.0 - 4.0 + 1.0 * std.f32.sin(since * 1.1) }
+    // Bits thrown out from under it.
+    if t >= STRIKE && since < 0.9 { for i in 0..70u64 {
+        let way = 3.14159265 * jitter(83u32, i)
+        let go = w * (0.5 + 0.5 * (jitter(84u32, i) * 0.5 + 0.5)) * (1.0 - std.f32.exp(-4.0 * since))
+        let x = w / 2.0 + go * std.f32.cos(way)
+        let y = h / 2.0 + go * 0.6 * std.f32.sin(way) + 130.0 * since * since
+        let q = (1.0 + 2.5 * (jitter(85u32, i) * 0.5 + 0.5)) * (1.0 - since / 0.95)
+        s.poly([spot(x - q, y - q), spot(x + q, y - q), spot(x + q, y + q), spot(x - q, y + q)], 1.0, 1.0, if i % 3 == 0 { RED } else { BLACK })
+    } }
+    carved(mut s, a.sign, at, 2 + (5.0 * ease_out(since / 0.35)).to_u64(), 1.0, 1.0, RED, WHITE, BLACK)
+}

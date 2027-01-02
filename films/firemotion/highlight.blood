@@ -5,7 +5,7 @@ pub struct HighlightSet { look: Look, text: str, source: str, dim: bool, tilt: f
 
 pub fn highlight_bind(mut p: bloodshot.FilmParams) -> HighlightSet fails { bloodshot.Error } {
     HighlightSet {
-        look: bind_look(mut p, Defaults { seconds: 6.0, world: PAPER })?
+        look: bind_look(mut p, Defaults { seconds: 6.0, world: PAPER, fps: "60" })?
         text: words(mut p, "text", "Markup guides the viewer's eye. *A highlighter is a small tip, so use it on small text* and move it at reading speed.", 700, "The passage. Put *asterisks* around the words to highlight")?
         source: words(mut p, "source", "", 120, "Where it is from, printed at the top of the page")?
         dim: flag(mut p, "dim", true, "Fade the other words once highlighting starts")?
@@ -16,7 +16,7 @@ pub fn highlight_bind(mut p: bloodshot.FilmParams) -> HighlightSet fails { blood
 
 pub struct Highlight { priv k: Look, priv text: Block, priv source: Block, priv marker: ui.Color, priv dim: bool, priv tilt: f32, priv zoom: f32 }
 
-pub fn highlight_film(s: HighlightSet) -> bloodshot.Scene<Highlight> needs { std.sys.Env, bloodshot.TextHost } fails { bloodshot.Error } {
+pub fn highlight_film(s: HighlightSet) -> bloodshot.Scene<Highlight> needs { std.sys.Env, std.sys.Stdio, bloodshot.TextHost } fails { bloodshot.Error } {
     load_fonts()?
     let k = s.look
     let safe = k.safe()
@@ -27,28 +27,82 @@ pub fn highlight_film(s: HighlightSet) -> bloodshot.Scene<Highlight> needs { std
     for l in text.lines { for w in l.words { if w.marked { marked += 1 } } }
     if marked * 10 > text.count() * 7 && text.count() > 6 { fail bad("text: most of the passage is highlighted, so nothing stands out; mark fewer words") }
     let source = fit("source", s.source, Fit { face: BOLD, w: inside, h: 24.0, size: 16.0, least: 12.0, lines: 1 })?
-    film(k, "Highlight", Highlight { k, text, source, marker: k.raw, dim: s.dim, tilt: s.tilt, zoom: s.zoom }, bloodshot.Geometry3D {}, [])?
+    let long: f32 = 0.0
+    for b in text.runs(0.0, 0.0, 0.0) { long += need(b) }
+    let pace = k.pace(1.05 + long + 1.0)
+    cue(0.0, "sheet of paper slides onto a desk")
+    cue(1.05 / pace, "felt highlighter marker drawn steadily across paper")
+    cue((1.05 + long) / pace, "marker cap clicks shut")
+    film(k, "Highlight", Highlight { k, text, source, marker: k.raw, dim: s.dim, tilt: s.tilt, zoom: s.zoom }, bloodshot.Geometry3D {}, [], false)?
 }
 
 /// Seconds the marker takes over a run: about 38 characters a second, quick, but the eye can follow it.
 priv fn need(b: Run) -> f32 { 0.12 + b.chars.to_f32() / 38.0 }
-/// Where the tip of the marker is, `t` seconds after it touches the page.
-priv fn tip(runs: Vec<Run>, t: f32) -> ui.canvas.Pt {
+/// The nearest the camera may look to `x`, so the text still fills the picture.
+priv fn Way.keep(r: Way, x: f32) -> f32 {
+    let half = r.width / 2.0 / r.near
+    let least = half - 8.0
+    let most = r.text_w - half + 8.0
+    if most <= least { r.text_w / 2.0 } else { std.f32.max(least, std.f32.min(most, x)) }
+}
+/// Where the camera looks `t` seconds after the marker touches the page: the tip, kept where the page fills the picture,
+/// with the jump to the next line drawn out. Never a jump, or the whole page would stutter.
+priv fn Way.aim(r: Way, t: f32) -> ui.canvas.Pt {
     let left = std.f32.max(0.0, t)
-    for i in 0..runs.len() {
-        let b = runs[i].box
-        if left <= need(runs[i]) || i == runs.len() - 1 { return spot(b.x + b.w * ui.clamp01(left / need(runs[i])), b.y + b.h / 2.0) }
-        left -= need(runs[i])
+    for i in 0..r.runs.len() {
+        let b = r.runs[i].box
+        let n = need(r.runs[i])
+        let last = i == r.runs.len() - 1
+        if left > n && !last { left -= n; continue }
+        let y = b.y + b.h / 2.0
+        let here = spot(r.keep(b.x + b.w * ui.clamp01(left / n)), y)
+        let turn = std.f32.min(0.14, n / 2.0)
+        if i > 0 && left < turn {
+            let a = r.runs[i - 1].box
+            let u = left / turn
+            return spot(mix((r.keep(a.x + a.w) + r.keep(b.x)) / 2.0, here.x, u), mix((a.y + a.h / 2.0 + y) / 2.0, y, u))
+        }
+        if !last && left > n - turn {
+            let c = r.runs[i + 1].box
+            let u = (left - n + turn) / turn
+            return spot(mix(here.x, (r.keep(b.x + b.w) + r.keep(c.x)) / 2.0, u), mix(y, (y + c.y + c.h / 2.0) / 2.0, u))
+        }
+        return here
     }
-    spot(0.0, 0.0)
+    spot(r.text_w / 2.0, 0.0)
+}
+
+/// What the camera needs to know of the page.
+priv struct Way { runs: Vec<Run>, width: f32, start: f32, long: f32, pace: f32, near: f32, x: f32, y: f32, tilt: f32, text_w: f32, push: f32 }
+
+/// The camera `g0` seconds into the film: the whole page, then along with the marker, then the whole page again.
+priv fn Way.camera(r: Way, k: Look, g0: f32) -> Shot {
+    let g = g0 * r.pace
+    let come = arrive(g, 0.0, 0.7)
+    let whole = Shot { x: k.w / 2.0, y: k.h / 2.0 - (1.0 - come) * k.h * 0.2, zoom: 1.0 + 0.8 * r.push * ui.clamp01(g0 / k.dur), lean: r.tilt - (1.0 - come) * 5.0 }
+    if r.near <= 1.0 { return whole }
+    // Averaged over a second and a third, the middle counting most, so it sets off, turns and stops softly.
+    let mx: f32 = 0.0
+    let my: f32 = 0.0
+    let sum: f32 = 0.0
+    for i in 1..96 {
+        let u = i.to_f32() / 96.0
+        let heavy = 1.0 - std.f32.cos(6.2831853 * u)
+        let p = r.aim(g - r.start + 1.33 * (u - 0.5))
+        mx += p.x * heavy
+        my += p.y * heavy
+        sum += heavy
+    }
+    let follow = Shot { x: r.x + mx / sum, y: r.y + my / sum, zoom: r.near, lean: r.tilt * 0.4 + 1.2 * ui.clamp01((g - r.start) / r.long) }
+    whole.to(follow, (g - r.start + 0.45) / 0.55).to(whole, (g - r.start - r.long - 0.15) / 0.75)
 }
 
 impl bloodshot.Painter for Highlight {
     fn draw(r: Highlight, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
         let k = Look { push: 0.0, ..r.k }
-        // The marks are redrawn 12 times a second, like cut paper. The camera glides.
-        let t0 = k.clock(sample)
+        // Marker and camera share one smooth clock: a marker drawn 12 times a second under a gliding camera stutters.
         let g0 = bloodshot.secs(sample.t_ns)
+        let t0 = g0
         let runs = r.text.runs(0.0, 0.0, 0.0)
         let long: f32 = 0.0
         for b in runs { long += need(b) }
@@ -66,25 +120,10 @@ impl bloodshot.Painter for Highlight {
         let tx = x + (page_w - r.text.w) / 2.0
         let ty = y + pad * 0.85 + head
         let come = arrive(g, 0.0, 0.7)
-        let out = start + long + 0.15
-        let whole = Shot { x: k.w / 2.0, y: k.h / 2.0 - (1.0 - come) * k.h * 0.2, zoom: 1.0 + 0.8 * r.k.push * ui.clamp01(g0 / k.dur), lean: r.tilt - (1.0 - come) * 5.0 }
         let near = if r.k.push == 0.0 { 1.0 } else { 1.0 + (r.zoom - 1.0) * (if k.tall || k.square { 0.55 } else { 1.0 }) }
-        let shot = whole
-        if near > 1.0 {
-            // Follows the marker, smoothed over most of a second so its jump to the next line is one easy move.
-            let mx: f32 = 0.0
-            let my: f32 = 0.0
-            for i in 0..13 {
-                let p = tip(runs, g - start + 0.065 * (i.to_f32() - 6.0))
-                mx += p.x / 13.0
-                my += p.y / 13.0
-            }
-            let half = k.w / 2.0 / near
-            let slack = r.text.w - 2.0 * half + 16.0
-            let cx = if slack <= 0.0 { r.text.w / 2.0 } else { std.f32.max(half - 8.0, std.f32.min(r.text.w - half + 8.0, mx)) }
-            let follow = Shot { x: tx + cx, y: ty + my, zoom: near, lean: r.tilt * 0.4 + 1.2 * ui.clamp01((g - start) / long) }
-            shot = whole.to(follow, (g - start + 0.45) / 0.55).to(whole, (g - out) / 0.75)
-        }
+        let way = Way { runs: runs.clone(), width: k.w, start, long, pace, near, x: tx, y: ty, tilt: r.tilt, text_w: r.text.w, push: r.k.push }
+        let gap = k.shutter() / 2.0
+        let shot = way.camera(k, g0).moving(way.camera(k, g0 - gap), way.camera(k, g0 + gap))
         let most = near * 1.02
         let dimmed = if r.dim { ui.clamp01((t - start) / 0.5) } else { 0.0 }
         let word = on_color(k.card)
@@ -104,7 +143,7 @@ impl bloodshot.Painter for Highlight {
             for i in 0..runs.len() {
                 let b = runs[i].box
                 let s = r.text.size
-                swipe(mut stage, k.box(shot, ui.Rect.new(tx + b.x - s * 0.12, ty + b.y + s * 0.18, b.w + s * 0.24, s * 1.1)), (t - from) / need(runs[i]), s * 0.035 * shot.zoom, r.marker, i.to_u32() * 17u32 + boil(t0), shot.lean, spot(k.w / 2.0, k.h / 2.0))
+                swipe(mut stage, k.box(shot, ui.Rect.new(tx + b.x - s * 0.12, ty + b.y + s * 0.18, b.w + s * 0.24, s * 1.1)), (t - from) / need(runs[i]), s * 0.035 * shot.zoom, r.marker, i.to_u32() * 17u32, shot.lean, spot(k.w / 2.0, k.h / 2.0))
                 from += need(runs[i])
             }
             r.source.through(mut v, mut stage, "source", Setting { x: tx, y: y + pad * 0.85, ink: hush(word, k.card), mark: word, t: 9.0 }, k, t0, shot, most, seen)

@@ -1,0 +1,292 @@
+/// Words made of light. They come out of a blur one by one, a gradient runs through them and leaves them white, a sun rises
+/// under the last line and turns into a button for a cursor to press. Studied: Really Good Videos' film for n8n.
+namespace bloodshot.firemotion
+
+pub struct GlowSet { look: Look, text: str, button: str }
+
+pub fn glow_bind(mut p: bloodshot.FilmParams) -> GlowSet fails { bloodshot.Error } {
+    GlowSet {
+        look: bind_look(mut p, Defaults { seconds: 7.5, world: GLOW })?
+        text: words(mut p, "text", "You bring the idea / Your agent brings it *to life*", 200, "One to three short lines split by /, up to 50 letters each. *Asterisks* keep the gradient on a word or two")?
+        button: words(mut p, "button", "Make a video", 40, "What the button says, up to 24 letters. Empty ends on the last line with the sun behind it")?
+    }
+}
+
+/// One word: where it starts, and the letters typed before it.
+struct Spark { shape: bloodshot.DisplayLine, x: f32, y: f32, marked: bool, at: f32 }
+struct Verse { sparks: Vec<Spark>, at: f32, done: f32, leaves: f32, y: f32, wide: f32 }
+pub struct GlowFilm { priv k: Look, priv verses: Vec<Verse>, priv label: Vec<Spark>, priv pill: ui.Rect, priv sun: f32, priv turns: f32, priv press: f32, priv end: f32, priv warm: ui.Color, priv mid: ui.Color, priv deep: ui.Color }
+
+priv const EACH: f32 = 0.17
+priv const CLEAR: f32 = 0.55
+priv const LEAVE: f32 = 0.4
+priv const SHARP: u32 = 56u32
+
+/// Sets `b` about `cx`, `cy`, one word after another from `at`.
+priv fn lit_words(name: str, b: Block, cx: f32, cy: f32, at: f32, each: f32) -> Vec<Spark> needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let shapes = outlines(name, b, 1900)?
+    let out: Vec<Spark> = []
+    let n: u64 = 0
+    let cap = shapes[0].cap_pt
+    let top = cy - ((b.lines.len() - 1).to_f32() * b.size * b.lead + cap) / 2.0
+    for i in 0..b.lines.len() { for w in b.lines[i].words {
+        out.push(Spark { shape: shapes[n].clone(), x: cx - b.lines[i].w / 2.0 + w.x, y: top + cap + i.to_f32() * b.size * b.lead, marked: w.marked, at: at + each * n.to_f32() })
+        n += 1
+    } }
+    out
+}
+
+pub fn glow_film(s: GlowSet) -> bloodshot.Scene<GlowFilm> needs { std.sys.Env, std.sys.Stdio, bloodshot.TextHost } fails { bloodshot.Error } {
+    load_fonts()?
+    let k = s.look
+    let found: Vec<str> = []
+    for phrase in s.text.split("/") { if phrase.trim().len > 0 { found.push(phrase.trim().clone()) } }
+    if found.is_empty() { fail bad("text is empty; give it one to three short lines split by /") }
+    if found.len() > 3 { fail bad("text has ${found.len()} lines; up to 3 can be followed. Make two videos") }
+    let verses: Vec<Verse> = []
+    let at: f32 = 0.25
+    for i in 0..found.len() {
+        let long = letters_in(found[i].replace("*", ""))
+        if long > 50 { fail bad("text: line ${i + 1} has $long letters; 50 is the most that can be read in time. Shorten it") }
+        let last = i == found.len() - 1
+        let cy = if !last { k.h * (if k.tall { 0.44 } else { 0.5 }) } else { k.h * (if k.tall { 0.36 } else if k.square { 0.36 } else { 0.35 }) }
+        let b = fit("text", found[i], Fit { face: LIGHT, w: k.w * (if k.w > k.h { 0.8 } else { 0.86 }), h: k.h * (if !last { 0.4 } else if k.tall { 0.3 } else { 0.24 }), size: if k.w > k.h { 68.0 } else { 62.0 }, least: 26.0, lead: 1.16, lines: if k.tall { 4 } else { 3 } })?
+        let sparks = lit_words("text", b, k.w / 2.0, cy, at, EACH)?
+        let done = at + EACH * (sparks.len() - 1).to_f32() + CLEAR
+        let leaves = if last && s.button.trim().len == 0 { 500.0 } else { done + (if last { 1.0 } else { 0.55 }) }
+        verses.push(Verse { sparks, at, done, leaves, y: cy, wide: b.w })
+        at = leaves + 0.4
+    }
+    let end = verses[verses.len() - 1]
+    let sun = end.at - 0.15
+    let turns: f32 = 1000.0
+    let press: f32 = 1000.0
+    let pill = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    let label: Vec<Spark> = []
+    let over = end.done + 0.3
+    if s.button.trim().len > 0 {
+        let long = letters_in(s.button)
+        if long > 24 { fail bad("button has $long letters; 24 is the most that fits. Shorten it") }
+        turns = end.leaves + 0.12
+        let b = fit("button", s.button.trim(), Fit { face: LIGHT, w: k.w * 0.7, h: 70.0, size: if k.w > k.h { 46.0 } else { 42.0 }, least: 20.0, lines: 1 })?
+        let cy = k.h * (if k.tall { 0.44 } else { 0.5 })
+        label = lit_words("button", b, k.w / 2.0, cy, turns + 0.5, 0.07)?
+        let high = b.size * 2.15
+        let wide = b.w + b.size * 1.9
+        pill = ui.Rect.new(k.w / 2.0 - wide / 2.0, cy - high / 2.0, wide, high)
+        press = turns + 1.5
+        over = press + 0.5
+    }
+    let pace = hurry(k, over)
+    if pace > 1.5 { fail bad("text is too long to read in ${k.dur} seconds; shorten it or set seconds to ${std.f32.ceil(over + 1.0).to_u64()}") }
+    for v in verses { cue(v.at / pace, "soft airy shimmer, like light switching on, one breath") }
+    cue(sun / pace, "warm low swell slowly rising")
+    if turns < 999.0 { cue((turns + 0.1) / pace, "smooth whoosh gathering into a soft pop"); cue(press / pace, "crisp mouse click, then a warm glowing chime") }
+    film(k, "Glow", GlowFilm { k, verses, label, pill, sun, turns, press, end: over, warm: vivid(warmer(k.raw)), mid: k.raw, deep: vivid(deeper(k.raw)) }, bloodshot.Geometry3D {}, [], false)?
+}
+
+/// As bright as its hue goes.
+priv fn vivid(c: ui.Color) -> ui.Color {
+    let z = 0.94 / std.f32.max(0.05, std.f32.max(c.r, std.f32.max(c.g, c.b)))
+    ui.Color { r: c.r * z, g: c.g * z, b: c.b * z, a: 1.0 }
+}
+/// The camera stays on the words that are there, and backs off as more come.
+priv fn GlowFilm.shot(r: GlowFilm, w: Verse, t: f32) -> Shot {
+    let k = r.k
+    if k.push == 0.0 { return Shot { x: k.w / 2.0, y: w.y, zoom: 1.0 } }
+    let slow = 1.0 - 0.012 * std.f32.max(0.0, t - w.done)
+    let n = w.sparks.len()
+    let left = w.sparks[0].x
+    if w.sparks[0].y != w.sparks[n - 1].y {
+        let near = std.f32.min(1.14, 0.9 * k.w / w.wide)
+        return Shot { x: k.w / 2.0, y: w.y, zoom: mix(near, 1.0, ease_move((t - w.at) / (w.done - w.at + 0.35))) * slow }
+    }
+    let right = left + w.sparks[0].shape.width_pt
+    for i in 1..n {
+        let a = w.sparks[i - 1]
+        let b = w.sparks[i]
+        right += (b.x + b.shape.width_pt - a.x - a.shape.width_pt) * ease_move((t - b.at + 0.38) / 0.62)
+    }
+    Shot { x: (left + right) / 2.0, y: w.y, zoom: std.f32.min(1.32, 0.84 * k.w / (right - left)) * slow }
+}
+
+/// The gradient a letter goes through: violet, the accent, warm, white.
+priv fn GlowFilm.tone(r: GlowFilm, g: f32) -> ui.Color {
+    if g < 0.0 { return r.deep }
+    if g < 0.35 { return bloodshot.mix_color(r.deep, r.mid, g / 0.35) }
+    if g < 0.7 { return bloodshot.mix_color(r.mid, r.warm, (g - 0.35) / 0.35) }
+    bloodshot.mix_color(r.warm, r.k.ink, ui.clamp01((g - 0.7) / 0.5))
+}
+
+impl bloodshot.Painter for GlowFilm {
+    fn draw(r: GlowFilm, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        let k = r.k
+        let t0 = k.clock(sample)
+        let t = t0 * hurry(k, r.end)
+        let turn = (t - r.turns) / 0.62
+        v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            k.ground(mut stage, mut v, t0, Shot { x: k.w / 2.0, y: k.h / 2.0, zoom: 1.0 }, 0.62, 0.42, 0.8 * flare(t, r.press))
+            if t > r.sun {
+                let hot = ui.clamp01((turn - 0.35) / 0.5)
+                if hot > 0.0 {
+                    stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: k.presence(t0) * hot * (0.75 + 0.25 * flare(t, r.press)) })
+                    stage.layer_effect(bloodshot.gpu.LayerEffect.gaussian_blur(46.0 + 60.0 * flare(t, r.press), bloodshot.gpu.BlurEdge.Transparent))
+                    r.light(mut stage, t, turn, 1.06)
+                }
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: k.presence(t0) })
+                r.light(mut stage, t, turn, 1.0)
+                r.ripple(mut stage, t)
+            }
+            for n in 0..r.verses.len() {
+                let w = r.verses[n]
+                if t < w.at || t > w.leaves + LEAVE + 0.3 { continue }
+                r.glowing(mut stage, v, w.sparks, t, t0, r.shot(w, t), w.y, w.leaves)
+            }
+            if r.label.len() > 0 && t > r.label[0].at {
+                r.glowing(mut stage, v, r.label, t, t0, Shot { x: k.w / 2.0, y: r.pill.y + r.pill.h / 2.0, zoom: r.squash(t) }, r.pill.y + r.pill.h / 2.0, 1000.0)
+            }
+            if t > r.press - 0.75 { r.pointer(mut stage, v, t, t0) }
+        }
+    }
+}
+
+/// How much the button gives when it is pressed.
+priv fn GlowFilm.squash(r: GlowFilm, t: f32) -> f32 {
+    let s = t - r.press + 0.05
+    if s < 0.0 { return 1.0 }
+    1.0 - 0.085 * std.f32.exp(-7.0 * s) * std.f32.cos(17.0 * s) * ui.clamp01(s / 0.05)
+}
+
+/// Words on their way in or out have a layer each, blurred by how far they have to go; the rest share one.
+priv fn GlowFilm.glowing(r: GlowFilm, mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, all: Vec<Spark>, t: f32, t0: f32, shot: Shot, cy: f32, leaves: f32) {
+    let k = r.k
+    let label = leaves > 999.0
+    for still in 0..2u64 {
+        if still == 0 {
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: k.presence(t0) })
+            for i in 0..all.len() { if t >= all[i].at + CLEAR && t < leaves + 0.035 * i.to_f32() { r.word(mut stage, all[i], t, shot, cy, 0.0, 0.0, label) } }
+            continue
+        }
+        for i in 0..all.len() {
+            let w = all[i]
+            let out = (t - leaves - 0.035 * i.to_f32()) / LEAVE
+            let u = ui.clamp01((t - w.at) / CLEAR)
+            if u <= 0.0 || out >= 1.0 || (u >= 1.0 && out <= 0.0) { continue }
+            let e = ease_out(u)
+            let gone = if out > 0.0 { out * out } else { 0.0 }
+            let blur = 30.0 * (1.0 - e) * (1.0 - e * 0.4) + 34.0 * gone
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: k.presence(t0) * ui.clamp01(u * 2.6) * (1.0 - gone) })
+            if blur > 0.3 { stage.layer_effect(bloodshot.gpu.LayerEffect.gaussian_blur(blur, bloodshot.gpu.BlurEdge.Transparent)) }
+            r.word(mut stage, w, t, shot, cy, 16.0 * (1.0 - e), 0.0 - 22.0 * gone, label)
+        }
+    }
+}
+priv fn GlowFilm.word(r: GlowFilm, mut stage: bloodshot.Stage, w: Spark, t: f32, shot: Shot, cy: f32, dx: f32, dy: f32, plain: bool) {
+    let k = r.k
+    // On a pale button the words are dark.
+    let ink = if plain && luma(bloodshot.mix_color(r.warm, r.mid, 0.5)) > 0.45 { k.bg } else { k.ink }
+    let l = w.shape
+    let wide = std.f32.max(1.0, l.width_pt)
+    for i in 0..l.len() {
+        let c = l.layout.clusters[i]
+        let x0 = l.cluster_mid_x(i) - c.advance * l.up * 0.5
+        for q in l.layout.cluster_triangles(i) {
+            let xs: [f32; 3] = [x0 + q.ax * l.up, x0 + q.bx * l.up, x0 + q.cx * l.up]
+            let ys: [f32; 3] = [q.ay * l.up, q.by * l.up, q.cy * l.up]
+            let px: [f32; 3] = [0.0; 3]
+            let py: [f32; 3] = [0.0; 3]
+            let inks: [ui.Color; 3] = [ink; 3]
+            for j in 0..3 {
+                px[j] = k.w / 2.0 + (w.x + xs[j] + dx - shot.x) * shot.zoom
+                py[j] = cy + (w.y + ys[j] + dy - cy) * shot.zoom
+                if !plain {
+                    let g = (t - w.at - 0.1 - 0.42 * xs[j] / wide) / 0.85
+                    // A marked word stops on the way: warm at its start, the accent at its end.
+                    if w.marked { let stop = 0.72 - 0.36 * xs[j] / wide + 0.07 * std.f32.sin(t * 1.7); g = if g > stop { stop } else { g } }
+                    inks[j] = r.tone(g)
+                }
+            }
+            stage.tri(ui.engine.tri_inst(px[0], py[0], px[1], py[1], px[2], py[2], inks[0], inks[1], inks[2], 1.0, ui.engine.NO_CLIP, q.flags))
+        }
+    }
+}
+
+/// The sun, `turn` of the way to being the button. Rings of colour: the sun fades out at its rim, the button doesn't.
+priv fn GlowFilm.light(r: GlowFilm, mut stage: bloodshot.Stage, t: f32, turn: f32, grow: f32) {
+    let k = r.k
+    let up = ease_out((t - r.sun) / 2.0)
+    let e = if turn <= 0.0 { 0.0 } else { ease_move(turn) }
+    let rx = k.w * (if k.w > k.h { 0.56 } else { 0.95 }) * (0.7 + 0.3 * up)
+    let ry = k.h * (if k.tall { 0.44 } else if k.square { 0.54 } else { 0.58 }) * up
+    let cx = k.w / 2.0
+    let give = r.squash(t) * grow
+    let pw = r.pill.w * give
+    let ph = r.pill.h * give
+    let cy = mix(k.h + k.h * 0.05, r.pill.y + r.pill.h / 2.0, e)
+    let rings: u64 = 8
+    let around: u64 = 56
+    let solid = ui.clamp01((e - 0.25) / 0.35)
+    for n in 0..rings { for i in 0..around {
+        let p: [ui.canvas.Pt; 4] = [spot(0.0, 0.0); 4]
+        let inks: [ui.Color; 4] = [r.mid; 4]
+        for c in 0..4u64 {
+            let ring = (if c == 0 || c == 3 { n } else { n + 1 }).to_f32() / rings.to_f32()
+            let a = 6.2831853 * ((if c < 2 { i } else { i + 1 }) % around).to_f32() / around.to_f32() + 0.0561
+            let ca = std.f32.cos(a)
+            let sa = std.f32.sin(a)
+            let side: f32 = if ca >= 0.0 { 1.0 } else { 0.0 - 1.0 }
+            let bx = mix(rx * ca, side * (pw - ph) / 2.0 + ph / 2.0 * ca, e)
+            let by = mix(ry * sa, ph / 2.0 * sa, e)
+            p[c] = spot(cx + bx * ring, cy + by * ring)
+            let sun = if ring < 0.5 { bloodshot.mix_color(r.warm, r.mid, ring * 0.5) } else if ring < 0.76 { bloodshot.mix_color(bloodshot.mix_color(r.warm, r.mid, 0.25), r.mid, (ring - 0.5) / 0.26) } else { bloodshot.mix_color(r.mid, r.deep, ui.clamp01((ring - 0.76) / 0.14)) }
+            let clear = 1.0 - ui.clamp01((ring - 0.7) / 0.3)
+            let across = 0.5 + 0.5 * bx * ring / std.f32.max(1.0, pw / 2.0) + 0.16 * std.f32.sin(t * 1.4)
+            let button = bloodshot.mix_color(r.warm, r.mid, ui.clamp01(across))
+            inks[c] = fade(bloodshot.mix_color(sun, button, solid), mix(clear * clear * (3.0 - 2.0 * clear), 1.0, solid) * ui.clamp01(up * 3.0))
+        }
+        stage.tri(ui.engine.tri_inst(p[0].x, p[0].y, p[1].x, p[1].y, p[2].x, p[2].y, inks[0], inks[1], inks[2], 1.0, ui.engine.NO_CLIP, if n == rings - 1 { 40u32 } else { SHARP }))
+        stage.tri(ui.engine.tri_inst(p[0].x, p[0].y, p[2].x, p[2].y, p[3].x, p[3].y, inks[0], inks[2], inks[3], 1.0, ui.engine.NO_CLIP, SHARP))
+    } }
+}
+/// A ring going out from the button once it is pressed.
+priv fn GlowFilm.ripple(r: GlowFilm, mut stage: bloodshot.Stage, t: f32) {
+    for wave in 0..2u64 {
+        let u = (t - r.press - 0.13 * wave.to_f32()) / 0.8
+        if u <= 0.0 || u >= 1.0 { continue }
+        let far = 90.0 * ease_out(u)
+        let thick = 1.6 * (1.0 - u) + 0.3
+        let around: u64 = 64
+        let cx = r.pill.x + r.pill.w / 2.0
+        let cy = r.pill.y + r.pill.h / 2.0
+        for i in 0..around {
+            let p: [ui.canvas.Pt; 4] = [spot(0.0, 0.0); 4]
+            for c in 0..4u64 {
+                let a = 6.2831853 * ((if c < 2 { i } else { i + 1 }) % around).to_f32() / around.to_f32() + 0.0491
+                let side: f32 = if std.f32.cos(a) >= 0.0 { 1.0 } else { 0.0 - 1.0 }
+                let q = r.pill.h / 2.0 + far + (if c == 0 || c == 3 { 0.0 } else { thick })
+                p[c] = spot(cx + side * (r.pill.w - r.pill.h) / 2.0 + q * std.f32.cos(a), cy + q * std.f32.sin(a))
+            }
+            stage.fill_polygon(p, r.mid, (1.0 - u) * (1.0 - u) * 0.9)
+        }
+    }
+}
+priv fn GlowFilm.pointer(r: GlowFilm, mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, t: f32, t0: f32) {
+    let k = r.k
+    let u = (t - r.press + 0.75) / 0.66
+    let e = ease_out(u)
+    let to = spot(r.pill.x + r.pill.w * 0.84, r.pill.y + r.pill.h * 0.74)
+    let x = mix(to.x + 190.0, to.x, e)
+    let y = mix(to.y + 250.0, to.y, e) + 26.0 * std.f32.sin(3.14159 * ui.clamp01(e))
+    let z = 2.1 * (1.0 - 0.16 * std.f32.exp(-16.0 * (t - r.press) * (t - r.press) * 9.0))
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: k.presence(t0) * ui.clamp01(u * 4.0), rotate_deg: 12.0 * (1.0 - e), anchor_x: x, anchor_y: y })
+    for rim in 0..2u64 {
+        let grow: f32 = if rim == 0 { 1.5 } else { 0.0 }
+        let ink = if rim == 0 { k.bg } else { k.ink }
+        let pts: [ui.canvas.Pt; 7] = [spot(0.0 - grow * 0.7, 0.0 - grow * 1.9), spot(0.0 - grow * 0.7, 17.0 + grow * 1.9), spot(4.0, 13.2 + grow * 1.2), spot(6.9 - grow * 0.4, 20.0 + grow * 1.1), spot(10.2 + grow * 1.1, 18.6 + grow * 0.5), spot(7.4 + grow * 0.9, 12.2 + grow * 0.7), spot(12.6 + grow * 1.9, 12.2 + grow * 0.7)]
+        for q in 0..7 { pts[q] = spot(x + pts[q].x * z, y + pts[q].y * z) }
+        let parts: Vec<(u64, u64, u64, u32)> = [(0, 1, 2, 32u32), (0, 2, 5, 56u32), (0, 5, 6, 8u32), (2, 3, 5, 48u32), (3, 4, 5, 32u32)]
+        for f in parts {
+            stage.tri(ui.engine.tri_solid(pts[f.0].x, pts[f.0].y, pts[f.1].x, pts[f.1].y, pts[f.2].x, pts[f.2].y, ink, 1.0, ui.engine.NO_CLIP, f.3))
+        }
+    }
+}

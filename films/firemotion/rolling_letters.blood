@@ -1,0 +1,233 @@
+/// A word whose letters roll in along the floor: round ones roll, square ones tumble from side to side. A ball bounces over
+/// them and lands as the full stop: every colour flips and the letters spring up tall.
+namespace bloodshot.firemotion
+
+pub struct RollSet { look: Look, word: str, sub: str }
+
+pub fn rolling_letters_bind(mut p: bloodshot.FilmParams) -> RollSet fails { bloodshot.Error } {
+    RollSet {
+        look: bind_look(mut p, Defaults { seconds: 5.0, world: CANDY })?
+        word: words(mut p, "word", "MOTION", 40, "One word of 3 to 10 letters or digits. Capitals roll best")?
+        sub: words(mut p, "sub", "", 70, "A short line on the floor below it")?
+    }
+}
+
+@derive(Copy)
+struct Roller { x: f32, w: f32, round: bool, at: f32, hop: f32, low: f32 }
+pub struct Rolling { priv k: Look, priv line: bloodshot.DisplayLine, priv all: Vec<Roller>, priv sub: Block, priv left: f32, priv floor: f32, priv ball: f32, priv stop: f32, priv lands: f32, priv pace: f32, priv tall: f32 }
+
+/// How fast letters come along the floor, how long the ball takes from one to the next, and its last, higher jump.
+priv const SPEED: f32 = 1050.0
+priv const HOP: f32 = 0.15
+priv const LEAP: f32 = 0.42
+
+pub fn rolling_letters_film(s: RollSet) -> bloodshot.Scene<Rolling> needs { std.sys.Env, std.sys.Stdio, bloodshot.TextHost } fails { bloodshot.Error } {
+    load_fonts()?
+    let k = s.look
+    let word = s.word.trim().replace("*", "").clone()
+    if word.contains(" ") { fail bad("word: only one word rolls; put the rest in sub") }
+    for c in word.chars() {
+        let good = (c >= 48u32 && c <= 57u32) || (c >= 65u32 && c <= 90u32) || (c >= 97u32 && c <= 122u32) || c >= 192u32
+        if !good { fail bad("word: letters and digits only; the ball brings the full stop") }
+    }
+    let trial = bloodshot.DisplayLine.shape(word, bloodshot.DisplayFace { slot: ROUND, size_pt: 100.0 })?
+    let n = trial.len()
+    if n < 3 || n > 10 { fail bad("word has $n letters; 3 to 10 work") }
+    let safe = k.safe()
+    // The full stop is part of the word's width.
+    let size = std.f32.min(100.0 * safe.w / (trial.width_pt + trial.cap_pt * 0.5), 100.0 * k.h * (if k.tall { 0.2 } else { 0.34 }) / trial.cap_pt)
+    let line = bloodshot.DisplayLine.shape(word, bloodshot.DisplayFace { slot: ROUND, size_pt: size })?
+    let cap = line.cap_pt
+    let ball = cap * 0.2
+    let left = k.w / 2.0 - (line.width_pt + cap * 0.1 + ball * 2.0) / 2.0
+    let sub = fit("sub", s.sub, Fit { face: BOLD, w: safe.w, h: k.h * 0.18, size: if k.w > k.h { 30.0 } else { 36.0 }, least: 15.0, lead: 1.25, lines: 2 })?
+    let all: Vec<Roller> = []
+    // O Q C G 0
+    let rounds: Vec<bool> = []
+    for c in word.chars() { rounds.push(c == 79u32 || c == 81u32 || c == 67u32 || c == 71u32 || c == 48u32) }
+    let at: f32 = 0.42
+    for i in 0..n {
+        let low = if line.cluster_ink(i) is .Some(b) { std.f32.max(0.0, b.ib) } else { 0.0 }
+        let w = if line.cluster_ink(i) is .Some(b) { b.ir - b.il } else { cap }
+        let round = i < rounds.len() && rounds[i]
+        if i > 0 { at += std.f32.max(0.15, 1.5 * std.f32.max(w, cap) / SPEED) }
+        all.push(Roller { x: left + line.cluster_mid_x(i), w, round, at, hop: 0.0, low })
+    }
+    let hop = at + 0.42
+    for i in 0..n { all[i].hop = hop + HOP * i.to_f32() }
+    let lands = all[n - 1].hop + LEAP
+    let pace = k.pace(lands + 0.3)
+    cue(0.0, "chunky wooden blocks tumbling along a floor")
+    for i in 0..n { cue(all[i].at / pace, "wooden block knocks into place") }
+    for i in 0..n { cue(all[i].hop / pace, "rubber ball boing, each a little higher") }
+    cue(lands / pace, "big bright pop and a springy stretch, then a cheerful ding")
+    film(k, "Rolling letters", Rolling { k, all, sub, left, floor: k.h * (if k.tall { 0.6 } else { 0.7 }), ball, stop: left + line.width_pt + cap * 0.1 + ball, lands, pace, tall: std.num.clamp<f32>(k.h * (if k.tall { 0.36 } else { 0.46 }) / cap, 1.0, 3.4), line }, bloodshot.Geometry3D {}, [], false)?
+}
+
+/// Letter `i` at `t`: how far it is from its place, and how far it still has to turn. Worked out backwards from where it
+/// comes to rest, so every letter stops upright.
+priv fn Rolling.pose(r: Rolling, i: u64, t: f32) -> (f32, f32, f32) {
+    let l = r.all[i]
+    let cap = r.line.cap_pt
+    if t >= l.at { return (0.0, 0.0, 0.0) }
+    let far = (l.at - t) * SPEED
+    if l.round { return (far, 0.0, far / (cap / 2.0)) }
+    let x: f32 = 0.0
+    let turn: f32 = 0.0
+    let base = l.w
+    let high = cap
+    while far > (base + high) / 2.0 {
+        far -= (base + high) / 2.0
+        x += (base + high) / 2.0
+        turn += 1.5707963
+        let was = base
+        base = high
+        high = was
+    }
+    // It climbs slowly on to its corner, then falls.
+    let u = 1.0 - far / ((base + high) / 2.0)
+    let a = 1.5707963 * (1.0 - std.f32.exp(1.6 * std.f32.ln(std.f32.max(0.0001, u))))
+    let c = std.f32.cos(a)
+    let d = std.f32.sin(a)
+    (x + base / 2.0 - base / 2.0 * c + high / 2.0 * d, cap / 2.0 - (base / 2.0 * d + high / 2.0 * c), turn + a)
+}
+/// How much a letter hit at `at` is squashed: down, then a wobble back.
+priv fn squash(t: f32, at: f32, hard: f32) -> f32 {
+    if t < at { return 0.0 }
+    let s = t - at
+    hard * std.f32.exp(-8.0 * s) * std.f32.cos(21.0 * s) * ui.clamp01(s / 0.03 + 0.4)
+}
+/// The ball's middle at `t`.
+priv fn Rolling.at(r: Rolling, t: f32) -> ui.canvas.Pt {
+    let top = r.floor - r.line.cap_pt - r.ball
+    let n = r.all.len()
+    let first = r.all[0]
+    if t < first.hop {
+        let s = first.hop - t
+        return spot(first.x - 330.0 * s, top - 2600.0 * s * s)
+    }
+    for i in 0..n {
+        let l = r.all[i]
+        let last = i == n - 1
+        let long = if last { LEAP } else { HOP }
+        if t >= l.hop + long { continue }
+        let u = (t - l.hop) / long
+        let to = if last { r.stop } else { r.all[i + 1].x }
+        let down = if last { r.floor - r.ball } else { top }
+        let up = if last { 130.0 } else { 26.0 }
+        return spot(mix(l.x, to, u), mix(top, down, u) - 4.0 * up * u * (1.0 - u))
+    }
+    // Two small bounces before it lies still.
+    let s = t - r.lands
+    let y: f32 = 0.0
+    if s < 0.24 { y = 34.0 * 4.0 * s / 0.24 * (1.0 - s / 0.24) } else if s < 0.38 { y = 9.0 * 4.0 * (s - 0.24) / 0.14 * (1.0 - (s - 0.24) / 0.14) }
+    spot(r.stop, r.floor - r.ball - y)
+}
+priv fn Rolling.shot(r: Rolling, t: f32) -> Shot {
+    let k = r.k
+    let n = r.all.len()
+    let end = k.dur * r.pace
+    let whole = Shot { x: k.w / 2.0, y: k.h / 2.0, zoom: 1.0 }
+    if k.push == 0.0 { return whole }
+    let near = Shot { x: mix(r.all[0].x, k.w / 2.0, 0.25), y: r.floor - r.line.cap_pt * 0.3, zoom: 1.6 }
+    let shot = near.to(whole, (t - r.all[0].at) / (r.all[n - 1].at - r.all[0].at + 0.3))
+    // Leans in with the ball's last jump, and is knocked back when it lands.
+    let close = Shot { x: mix(k.w / 2.0, r.stop, 0.06), y: mix(k.h / 2.0, r.floor - r.line.cap_pt, 0.25), zoom: 1.06 }
+    shot = shot.to(close, (t - r.all[n - 1].hop + 0.1) / LEAP)
+    shot = shot.to(whole, (t - r.lands) / 0.5)
+    let rest = std.f32.max(0.0, t - r.lands) / std.f32.max(0.1, end - r.lands)
+    Shot { zoom: shot.zoom * (1.0 + k.push * rest), ..shot }.knocked(t, r.lands, 1.0)
+}
+
+priv fn oval(mut stage: bloodshot.Stage, c: ui.canvas.Pt, rx: f32, ry: f32, ink: ui.Color, alpha: f32 = 1.0) {
+    let pts: Vec<ui.canvas.Pt> = []
+    for i in 0..48u64 { let a = 6.2831853 * i.to_f32() / 48.0; pts.push(spot(c.x + rx * std.f32.cos(a), c.y + ry * std.f32.sin(a))) }
+    stage.fill_polygon(pts, ink, alpha)
+}
+
+impl bloodshot.Painter for Rolling {
+    fn draw(r: Rolling, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        let k = r.k
+        let t0 = k.clock(sample)
+        let t = t0 * r.pace
+        let gap = k.shutter() / 2.0 * r.pace
+        let shot = r.shot(t).moving(r.shot(t - gap), r.shot(t + gap))
+        let flipped = t >= r.lands
+        let wall = if flipped { k.accent } else { k.bg }
+        let ground = if flipped { k.ink } else { k.accent }
+        let ink = if flipped { k.bg } else { k.ink }
+        let cap = r.line.cap_pt
+        let flat = bloodshot.gpu.LayerTransform { opacity: k.presence(t0) }
+        v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            if k.backdrop {
+                stage.fill_polygon([spot(0.0 - k.w, 0.0 - k.h), spot(k.w * 2.0, 0.0 - k.h), spot(k.w * 2.0, k.h * 2.0), spot(0.0 - k.w, k.h * 2.0)], wall, 1.0)
+                // A big sun behind, further away, so it slides less than the letters do.
+                let sun = bloodshot.mix_color(wall, if flipped { k.ink } else { k.accent }, if flipped { 0.1 } else { 0.13 })
+                let grow = 1.0 + 0.5 * ease_out((t - r.lands) / 0.5) + 0.12 * t / (k.dur * r.pace)
+                let far = k.seen(Shot { zoom: 1.0 + (shot.zoom - 1.0) * 0.4, x: mix(k.w / 2.0, shot.x, 0.5), y: mix(k.h / 2.0, shot.y, 0.5), ..shot }, k.w * 0.72, r.floor - cap * 0.9)
+                oval(mut stage, far, k.h * 0.3 * grow, k.h * 0.3 * grow, sun)
+                let y = k.seen(shot, 0.0, r.floor).y
+                stage.fill_polygon([spot(0.0 - k.w, y), spot(k.w * 2.0, y), spot(k.w * 2.0, k.h * 2.0), spot(0.0 - k.w, k.h * 2.0)], ground, 1.0)
+                stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { print_tooth: 0.18, vignette: 0.05, grain: 0.014, grain_seed: 5u32 })
+            }
+            stage.layer_begin(v, flat)
+            k.drag(mut stage, shot, shot.x, shot.y)
+            let base = k.seen(shot, r.left, r.floor)
+            let n = r.all.len()
+            r.line.draw_with(mut stage, bloodshot.DisplaySpot { x: base.x, y: base.y, align: 0.0, scale: shot.zoom, ink }) { i, _of =>
+                let p = r.pose(i, t)
+                let l = r.all[i]
+                // Out of the picture until it rolls in.
+                if k.seen(shot, l.x + p.0, 0.0).x > k.w + cap * shot.zoom { bloodshot.GlyphPose { alpha: 0.0 } } else {
+                    // The next letter bumps into this one; the ball lands on it; the last landing shakes them all in turn.
+                    let bump = if i + 1 < n { squash(t, r.all[i + 1].at, 0.05) } else { 0.0 }
+                    let flat_by = squash(t, l.at, 0.1) + squash(t, l.hop, 0.24)
+                    // At the end they keep dancing a little.
+                    let calm = ui.clamp01((t - r.lands - 0.5) / 0.6) * (if k.push > 0.0 { 1.0 } else { 0.0 })
+                    let s = t - r.lands - 0.035 * (n - 1 - i).to_f32()
+                    let grown = if s <= 0.0 { 0.0 } else { 1.0 - std.f32.exp(-7.0 * s) * std.f32.cos(15.0 * s) }
+                    let sy = (1.0 - flat_by) * (1.0 + (r.tall - 1.0) * grown) * (1.0 + 0.035 * calm * std.f32.sin(t * 4.6 - i.to_f32() * 0.9))
+                    bloodshot.GlyphPose { dx: (p.0 - bump * cap) * shot.zoom, dy: (p.1 + cap / 2.0 * (1.0 - sy) - l.low * std.f32.max(0.0, sy - 1.0)) * shot.zoom, rot_rad: p.2, sy, sx: 1.0 + flat_by * 0.5 }
+                }
+            }
+            if t > r.all[0].hop - 0.5 {
+                let b = r.at(t)
+                let a = r.at(t - gap)
+                let z = r.at(t + gap)
+                stage.layer_begin(v, flat)
+                k.drag(mut stage, shot, b.x, b.y, 1.0, spot(z.x - a.x, z.y - a.y))
+                let hit = squash(t, r.lands, 0.35)
+                for l in r.all { hit = std.f32.max(hit, if t >= l.hop && t < l.hop + 0.06 { 0.28 * (1.0 - (t - l.hop) / 0.06) } else { 0.0 }) }
+                let c = k.seen(shot, b.x, b.y + r.ball * hit)
+                oval(mut stage, c, r.ball * shot.zoom * (1.0 + hit * 0.7), r.ball * shot.zoom * (1.0 - hit), if flipped { k.card } else { k.accent })
+            }
+            if flipped { r.party(mut stage, v, flat, shot, (t - r.lands) / r.pace) }
+            if flipped && r.sub.count() > 0 {
+                let y = r.floor + (k.h - r.floor) * (if k.tall { 0.22 } else { 0.42 }) - r.sub.h() / 2.0
+                r.sub.through(mut v, mut stage, "sub", Setting { x: k.w / 2.0 - r.sub.w / 2.0, y, align: 0.5, ink: k.bg, mark: k.bg, t, at: r.lands + 0.22, each: 0.05 }, k, t0, shot, 1.1)
+            }
+        }
+    }
+}
+
+/// Confetti in the look's own shapes, thrown up by the landing.
+priv fn Rolling.party(r: Rolling, mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, flat: bloodshot.gpu.LayerTransform, shot: Shot, t: f32) {
+    if t <= 0.0 || t > 1.6 { return }
+    let k = r.k
+    stage.layer_begin(v, flat)
+    for i in 0..34u64 {
+        let a = -1.5707963 + 1.25 * jitter(41u32, i)
+        let speed = 420.0 + 420.0 * (0.5 + 0.5 * jitter(42u32, i))
+        let go = (1.0 - std.f32.exp(-2.6 * t)) / 2.6
+        let p = k.seen(shot, r.stop + std.f32.cos(a) * speed * go, r.floor - r.ball + std.f32.sin(a) * speed * go + 300.0 * t * t)
+        let q = (4.0 + 5.0 * (0.5 + 0.5 * jitter(43u32, i))) * ui.clamp01((1.6 - t) * 2.0) * ui.clamp01(t * 14.0)
+        if q < 0.3 { continue }
+        let ink = if i % 3 == 0 { k.card } else if i % 3 == 1 { k.bg } else { k.ink }
+        if i % 2 == 0 { oval(mut stage, p, q * 0.8, q * 0.8, ink) } else {
+            let s = t * 9.0 + i.to_f32()
+            let c = std.f32.cos(s) * q
+            let d = std.f32.sin(s) * q
+            stage.fill_polygon([spot(p.x + c, p.y + d), spot(p.x - d, p.y + c), spot(p.x - c, p.y - d), spot(p.x + d, p.y - c)], ink, 1.0)
+        }
+    }
+}

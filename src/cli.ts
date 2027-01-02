@@ -4,7 +4,6 @@ import {
   check,
   describe,
   pickPreset,
-  render,
   setup,
   sheet,
   still,
@@ -12,7 +11,9 @@ import {
   type Settings,
 } from "./engine";
 import { serve } from "./mcp";
+import { join, joinSheet } from "./reel";
 import { PRESETS } from "./presets";
+import { render, type Sound } from "./sound";
 
 const HELP = `firemotion: motion graphics for agents. Answers are JSON.
 
@@ -21,12 +22,18 @@ const HELP = `firemotion: motion graphics for agents. Answers are JSON.
   firemotion still <preset> --at 2 -o a.png    one frame
   firemotion sheet <preset> -o a.png           12 moments in one picture
   firemotion render <preset> -o a.mp4          the video
+  firemotion join shots.json -o a.mp4          several shots as one video, with camera moves between
+  firemotion join shots.json -o a.png          12 moments of it in one picture
   firemotion check <preset>                    look for unreadable or cut-off text
   firemotion mcp                               serve the same over MCP (stdio)
   firemotion setup                             fetch Bloodshot and compile
 
 Settings: --set name=value (repeat), or --json '{"title":"Hi"}', or --json file.json
-See-through video: --set background=false -o a.mov`;
+Shots: {"format":"vertical","accent":"#FF5C1A","shots":[{"preset":"fold-type","settings":{"text":"Hi / *there*"}},
+       {"preset":"drop","join":"whip","settings":{...}}]}. join is whip, rise, paper, zoom or cut
+See-through video: --set background=false -o a.mov
+Sound: --sound, or --music "slow piano" to say what music. Needs a Sonilo key in SONILO_API_KEY. Takes up to
+a minute for a short clip, minutes for a long one, and uploads a small copy of the video to Sonilo`;
 
 const print = (text: string) => process.stdout.write(`${text}\n`);
 
@@ -62,6 +69,8 @@ async function main(): Promise<unknown> {
       out: { type: "string", short: "o" },
       at: { type: "string", default: "2" },
       frames: { type: "string", default: "12" },
+      sound: { type: "boolean", default: false },
+      music: { type: "string" },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -71,6 +80,14 @@ async function main(): Promise<unknown> {
   if (command === "setup")
     return setup((line) => process.stderr.write(`${line}\n`)).then(() => ({ ready: true }));
   if (command === "mcp") return serve();
+  const sound: Sound = { sound: values.sound, music: values.music };
+  if (command === "join") {
+    if (values.out === undefined) throw new UserError("Say where to save it with -o");
+    const plan = await fromJson(name || (values.json ?? ""));
+    return values.out.toLowerCase().endsWith(".png")
+      ? joinSheet(plan, values.out, number("frames", values.frames))
+      : join(plan, values.out, process.cwd(), sound);
+  }
   const settings: Settings = {
     ...(values.json === undefined ? {} : await fromJson(values.json)),
     ...Object.fromEntries(values.set.map(fromSet)),
@@ -89,7 +106,7 @@ async function main(): Promise<unknown> {
     case "sheet":
       return sheet(pickPreset(name), settings, out(), number("frames", values.frames));
     case "render":
-      return render(pickPreset(name), settings, out());
+      return render(pickPreset(name), settings, out(), process.cwd(), sound);
     default:
       throw new UserError(`No command called "${command}". Try: firemotion help`);
   }

@@ -26,5 +26,7 @@
     "noUnusedLocals": false,
     "noUnusedParameters": false,
     "noPropertyAccessFromIndexSignature": false
-  }
+  },
+  // It has its own packages, which are only installed to run the comparison.
+  "exclude": ["node_modules", "engine", "out", "bench/remotion"]
 }

@@ -2,3 +2,4 @@ node_modules/
 engine/bloodshot/
 out/
 .DS_Store
+.hyperframes/

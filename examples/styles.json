@@ -1,0 +1,9 @@
+{
+  "shots": [
+    { "preset": "dither", "settings": { "text": "This is / Dither", "seconds": 3.4 } },
+    { "preset": "dots", "join": "cut", "settings": { "text": "This is / *Dots*", "seconds": 4 } },
+    { "preset": "glow", "join": "zoom", "settings": { "text": "This is *Glow*", "button": "", "seconds": 3.4 } },
+    { "preset": "pixel-word", "join": "cut", "settings": { "word": "PIXEL", "shape": "rocket", "seconds": 4 } },
+    { "preset": "cut-type", "join": "cut", "settings": { "text": "Motion graphics / by your agent / firemotion.dev", "seconds": 3.8 } }
+  ]
+}

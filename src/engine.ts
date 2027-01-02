@@ -1,12 +1,16 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { z } from "zod";
 import { isPreset, PRESETS, type Preset } from "./presets";
 
-export const HOME = resolve(import.meta.dir, "..");
-const BINARY = join(HOME, "engine/bloodshot/target/firemotion");
+/** Beside the program in a download, where the source is packed inside it; otherwise the repo. */
+const PACKED = import.meta.dir.startsWith("/$bunfs");
+export const HOME = PACKED
+  ? dirname(realpathSync(process.execPath))
+  : resolve(import.meta.dir, "..");
+export const BINARY = join(HOME, "engine/bloodshot/target/firemotion");
 /** Settings that name a file, so relative paths mean the caller's folder. */
-const PATHS = new Set(["image", "cutout", "svg"]);
+export const PATHS = new Set(["image", "cutout", "svg"]);
 
 export type Settings = Record<string, unknown>;
 const Params = z.object({
@@ -23,6 +27,8 @@ const Params = z.object({
   ),
 });
 const Lint = z.object({ frames: z.number(), findings: z.record(z.string(), z.number()) });
+/** Something that happens in a video, seconds in, and what it would sound like. */
+export type Cue = { at: number; sound: string };
 export type Made = { file: string; seconds: number; warnings: string[] };
 
 /** A mistake the caller can fix. Shown without a stack trace. */
@@ -47,7 +53,7 @@ function asText(name: string, value: unknown, folder: string): string {
 /** Whether an on/off setting, on by default, was turned off. */
 const isOff = (value: unknown) => value === false || value === "false";
 
-async function run(preset: Preset, args: string[]) {
+export async function run(preset: Preset | "reel", args: string[]) {
   if (!existsSync(BINARY)) {
     throw new UserError("Firemotion isn't built yet. Run: firemotion setup");
   }
@@ -57,16 +63,22 @@ async function run(preset: Preset, args: string[]) {
     stdout: "pipe",
     stderr: "pipe",
   });
-  const [out, err, code] = await Promise.all([
+  const [out, said, code] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
     child.exited,
   ]);
-  return { out, err, code };
+  // Films tell on stderr when things happen; the rest of it is for people.
+  const told = said.split("\n").map((line) => line.split("\t"));
+  const cues = told.flatMap(([word, at, sound]): Cue[] =>
+    word === "cue" && sound !== undefined ? [{ at: Number(at), sound }] : [],
+  );
+  const err = told.flatMap((parts) => (parts[0] === "cue" ? [] : [parts.join("\t")])).join("\n");
+  return { out, err, code, cues };
 }
 
 /** The engine's own words for what went wrong, without its prefix. */
-function reason(err: string, out: string): string {
+export function reason(err: string, out: string): string {
   const text = err.trim() || out.trim() || "the engine stopped without saying why";
   return text.replace(/^(firemotion|bloodshot) error(?: \[[^\]]*\])?: /, "");
 }
@@ -94,11 +106,10 @@ export async function describe(preset: Preset) {
 
 /** Settings filled with sample content. Once a caller sets one of `all`, the sample no longer fits the rest. */
 const SAMPLE: Partial<Record<Preset, { all: string[]; optional: string[] }>> = {
-  "big-number": { all: ["value", "label"], optional: [] },
   "bar-chart": { all: ["bars", "title"], optional: ["note"] },
   drop: { all: ["text", "object"], optional: [] },
   collage: { all: ["image", "title", "text"], optional: ["next", "cutout"] },
-  annotate: { all: ["image", "x", "y", "w", "h"], optional: ["label"] },
+  annotate: { all: ["image", "spots"], optional: [] },
 };
 
 /** Which sample content would be left beside the caller's own. */
@@ -109,7 +120,7 @@ function leftovers(preset: Preset, settings: Settings): string[] {
   return [`${missing.join(", ")} still shows the sample; set it to match your content`];
 }
 
-function sets(preset: Preset, settings: Settings, folder: string): string[] {
+export function sets(preset: Preset, settings: Settings, folder: string): string[] {
   const sample = SAMPLE[preset];
   const own = sample?.all.some((name) => settings[name] !== undefined) ?? false;
   const blank: Settings = {};
@@ -144,8 +155,12 @@ export async function check(
   if (!out.startsWith("{"))
     throw new UserError(code === 0 ? "the check returned nothing" : reason(err, out));
   const { frames, findings } = Lint.parse(JSON.parse(out));
-  // Dimmed words in `highlight` stay faint. Over someone's footage there is no knowing what is behind.
-  const faint = (preset === "highlight" && !isOff(settings.dim)) || isOff(settings.background);
+  // Dimmed words in `highlight` stay faint, and the rows of cells `dither` is drawn with aren't there to be read. Over
+  // someone's footage there is no knowing what is behind.
+  const faint =
+    (preset === "highlight" && !isOff(settings.dim)) ||
+    preset === "dither" ||
+    isOff(settings.background);
   const found = Object.entries(CHECKS).flatMap(([key, message]) => {
     // Text passes through low contrast while it fades in.
     const allowed = key === "contrast" ? (faint ? Infinity : frames / 4) : 0;
@@ -154,7 +169,7 @@ export async function check(
   return [...new Set(found), ...leftovers(preset, settings)];
 }
 
-function target(file: string, folder: string, allowed: string[]): string {
+export function target(file: string, folder: string, allowed: string[]): string {
   const path = resolve(folder, file);
   if (!allowed.includes(extname(path).toLowerCase())) {
     throw new UserError(`The output name must end in ${allowed.join(" or ")}`);
@@ -169,9 +184,9 @@ async function make(
   folder: string,
   path: string,
   args: string[],
-): Promise<Made> {
+): Promise<{ made: Made; cues: Cue[] }> {
   const start = performance.now();
-  const [made, warnings] = await Promise.all([
+  const [done, warnings] = await Promise.all([
     run(preset, [...args, ...sets(preset, settings, folder)]).then((result) => {
       if (result.code !== 0) throw new UserError(reason(result.err, result.out));
       return result;
@@ -179,23 +194,27 @@ async function make(
     // A bad setting is reported by the render itself.
     check(preset, settings, folder).catch(() => []),
   ]);
-  if (!existsSync(path)) throw new Error(`no file was written: ${reason(made.err, made.out)}`);
-  return { file: path, seconds: Math.round((performance.now() - start) / 10) / 100, warnings };
+  if (!existsSync(path)) throw new Error(`no file was written: ${reason(done.err, done.out)}`);
+  const seconds = Math.round((performance.now() - start) / 10) / 100;
+  return { made: { file: path, seconds, warnings }, cues: done.cues };
 }
 
-const clear = (settings: Settings) => isOff(settings.background);
+export const clear = (settings: Settings) => isOff(settings.background);
 
-export async function render(
+/** The silent video, and what can be heard in it when. */
+export async function film(
   preset: Preset,
   settings: Settings,
   file: string,
   folder = process.cwd(),
-): Promise<Made> {
+): Promise<{ made: Made; cues: Cue[] }> {
   const path = target(
     file,
     folder,
     clear(settings) ? [".mov", ".webm"] : [".mp4", ".mov", ".webm"],
   );
+  if (path.toLowerCase().endsWith(".webm") && Bun.which("ffmpeg") === null)
+    throw new UserError("Only .webm needs ffmpeg, which isn't installed. Save as .mov instead");
   // Stills and sheets come with warnings. A video that would have them is never made.
   const faults = await check(preset, settings, folder);
   if (faults.length > 0) {
@@ -220,13 +239,14 @@ export async function still(
   folder = process.cwd(),
 ): Promise<Made> {
   const path = target(file, folder, [".png"]);
-  return make(preset, settings, folder, path, [
+  const { made } = await make(preset, settings, folder, path, [
     "--still",
     path,
     "--at",
     `${at}s`,
     ...(clear(settings) ? ["--transparent"] : []),
   ]);
+  return made;
 }
 
 /** One picture of `frames` moments, to judge motion without watching the video. */
@@ -238,7 +258,7 @@ export async function sheet(
   folder = process.cwd(),
 ): Promise<Made> {
   const path = target(file, folder, [".png"]);
-  return make(preset, settings, folder, path, [
+  const { made } = await make(preset, settings, folder, path, [
     "--strip",
     path,
     "--frames",
@@ -246,12 +266,14 @@ export async function sheet(
     "--cols",
     "4",
   ]);
+  return made;
 }
 
 const BLOODSHOT = { url: "https://github.com/anomalyco/bloodshot", commit: "51d990d" };
 
 /** Fetches Bloodshot at the pinned commit when it is missing, then compiles the presets. */
 export async function setup(log: (line: string) => void): Promise<void> {
+  if (PACKED) return;
   const at = join(HOME, "engine/bloodshot");
   const step = async (command: string[], cwd = HOME) => {
     log(command.join(" "));

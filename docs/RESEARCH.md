@@ -53,12 +53,10 @@ Ideas, rules and timings only. No code was copied: they are written for HTML, Re
 
 | Preset | Starts from | Research applied |
 |---|---|---|
-| `bar-chart` | Beacon `bars2d` and `planets` | Bars start at zero, one accent bar, exact values at the end, the camera climbs with the winner |
+| `bar-chart` | Beacon `bars2d` and `planets` | Bars start at zero, one accent bar, exact values at the end, the camera climbs with the winner, which overshoots and settles |
 | `pixel-word` | Beacon `pixels` | Any word, not only FAST |
-| `headline` | New | Camera moves with a reason, one emphasised phrase, one big hit |
-| `big-number` | New; rolling digits is also an idea in Alloy | Count length set by number of digits, a close track then one flight back, long hold |
-| `highlight` | New | Vox document and highlighter, the camera follows the marker |
-| `annotate` | New | Vox pen marks and label, the whole picture before the push |
+| `highlight` | New | Vox document and highlighter, the camera rests on each line so it can be read |
+| `annotate` | New | Vox pen marks and notes on a real photo, several details in turn, the whole picture before and after |
 | `drop` | New | The flat, grainy look of Jordan Scott's film [Butter Fingers](https://www.j-scott.com/butterfingers), from its stills only: one flat ground, shading that breaks into grain, a dry-brush shadow, one object low in empty space. The movement is ours. |
 | `collage` | New | Vox paper look, from stills of two tutorials. First shot: torn pieces in different inks, one strip out of line, map paper showing through, charcoal loops. Second: a thin condensed Didone with a heavy italic, yellow and red discs, red pencil, newsprint, a stitched edge and the photo as an engraving. Paper moves 12 times a second, the camera glides |
 
@@ -67,3 +65,29 @@ Two [Higgsfield](https://higgsfield.ai/@sanjii/blogs/100-vox-style-motion-graphi
 The objects in `drop` are our own, painted by `art/drop.py` (`uv run art/drop.py`). Nothing from the film is copied or included.
 
 No Alloy code or artwork is included, because who owns this product is still an open question.
+
+## Looks studied on social video
+
+Found with Firecrawl's Alexandria. We studied the timing, camera and layout, then drew our own.
+
+| Look | Studied | What we took |
+|---|---|---|
+| `cut-type` | [graphikarim](https://www.tiktok.com/@graphikarim/video/7568150592942509326) | Two tones, and a jump in size on every phrase |
+| `rolling-letters` | [motionvibe.7](https://www.tiktok.com/@motionvibe.7/video/7634607005172272406) | Letters with weight that turn into place, and a colour flip on a landing |
+| `fold-type` | [motioninmylife21](https://www.tiktok.com/@motioninmylife21/video/7491314297977556232) | Words on two walls that meet at a corner, and a camera that swings round to each |
+
+The next three were sent in by the person the looks are made for, and studied from the makers' own pages.
+
+| Look | Studied | What we took |
+|---|---|---|
+| `dots` | [Introducing Index by Parallel](https://www.behance.net/gallery/251986353/INTRODUCING-INDEX-BY-PARALLEL), Please Call Me Champ | One dot that plays every part, small typewriter words, and quiet paper that gives way to a dark sky. The falling dots are worked out with real weight and collisions; the dot that eats the page and ends as the full stop is ours |
+| `dither` | [The Dark Knight](https://www.behance.net/gallery/255019009/The-Dark-Knight), Mat Voyce | Big ordered-dither pixels in three flat colours, a swarm, one frame of opposite colours. The scenes are ours, and nothing from the film or the character is used |
+| `glow` | [n8n AI SaaS Product Video](https://www.behance.net/gallery/247536937/n8n-AI-SaaS-Product-Video), Really Good Videos | Light letters that come out of a blur while a gradient passes through them, and a sun on the horizon. The sun that shrinks into the button is ours |
+
+## Pictures and fonts
+
+- `dots`: IBM Plex Mono by IBM. `glow`: Outfit by the Outfit Project Authors, its light weight cut from the variable font. Both SIL Open Font License.
+- `dither`: `fonts/FiremotionCells.ttf` is ours, made by `art/cells.py`. Its 256 letters are every way to fill a block of four by two cells, so a whole picture of 32,400 cells is drawn as text.
+
+- `assets/moon.jpg`: Buzz Aldrin on the Moon, photographed by Neil Armstrong on Apollo 11, NASA (AS11-40-5903), cropped. NASA's photos are not under copyright. NASA does not endorse Firemotion.
+- `annotate`'s notes: Caveat Brush by Impallari Type, SIL Open Font License.

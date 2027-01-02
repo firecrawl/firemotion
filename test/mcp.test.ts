@@ -29,7 +29,9 @@ group("MCP", () => {
       "describe_preset",
       "render_still",
       "render_sheet",
+      "look_at_joined_shots",
       "render_video",
+      "join_shots",
     ]);
   });
 
@@ -38,7 +40,7 @@ group("MCP", () => {
     const [picture, video, mistake] = await Promise.all([
       client.callTool({
         name: "render_still",
-        arguments: { preset: "headline", settings: { text: "Hi *there*" } },
+        arguments: { preset: "fold-type", settings: { text: "Hi / *there*" } },
       }),
       client.callTool({
         name: "render_video",
@@ -47,7 +49,7 @@ group("MCP", () => {
       client.callTool({ name: "render_still", arguments: { preset: "nope" } }),
     ]);
     expect(picture.content).toMatchObject([
-      { type: "image", mimeType: "image/png" },
+      { type: "image", mimeType: "image/jpeg" },
       { type: "text" },
     ]);
     expect(video.isError).toBeFalsy();

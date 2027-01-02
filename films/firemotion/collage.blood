@@ -71,7 +71,7 @@ priv fn headed(k: Look, title: str, text: str, room: ui.Rect, share: f32) -> (Bl
     (head, rest)
 }
 
-pub fn collage_film(s: CollageSet) -> bloodshot.Scene<Collage> needs { std.sys.Env, std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+pub fn collage_film(s: CollageSet) -> bloodshot.Scene<Collage> needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
     load_fonts()?
     let k = s.look
     let path = if s.image == "" { "${home()}/assets/collage/portrait.jpg" } else { s.image.clone() }
@@ -112,6 +112,15 @@ pub fn collage_film(s: CollageSet) -> bloodshot.Scene<Collage> needs { std.sys.E
         bloodshot.ImageSpec { slot: 4u32, path: "$at/news.jpg" }, bloodshot.ImageSpec { slot: 5u32, path: "$at/hatch.jpg" }
     ]
     if cut > 0.0 { images.push(bloodshot.ImageSpec { slot: 6u32, path: thing }) }
+    let two = next.count() > 0
+    let pace = k.pace(if two { LEAVES + 1.6 } else { PASTED + 1.3 })
+    cue(0.0, "torn paper scraps slapped down one after another")
+    cue((PASTED - 0.1) / pace, "last strip of paper slapped on, then a pencil scribbles a quick ring")
+    if two {
+        let leave = std.f32.max(LEAVES, k.dur * pace * 0.42)
+        cue(leave / pace, "fast whoosh, large sheets of paper fluttering past")
+        cue((leave + ACROSS) / pace, "printing press stamp, soft thump on paper")
+    }
     film(k, "Collage", Collage { k, a, next, next_shapes, next_cap, spread: p, print_at: ui.Rect.new(nx, ny, nw, nh), eyes_at: spot(nx + s.x / 100.0 * nw, ny + s.y / 100.0 * nh), cut, red: rgb(0xE8503Fu32), sun: under_ink(k.raw, k.ink), area, pic: ui.Rect.new(left, up, pw, ph), scraps: scraps(eyes), title, bars, shapes, inks, words: room }, bloodshot.Geometry3D {}, images, false)?
 }
 

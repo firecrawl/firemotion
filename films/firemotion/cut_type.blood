@@ -1,0 +1,313 @@
+/// A line of speech cut phrase by phrase. No two phrases are set alike, and the jumps in size are the show: giant letters
+/// sliding past, a slab, a whisper of a serif, leaning steps. The last phrase slams onto a tilted block.
+namespace bloodshot.firemotion
+
+pub struct CutSet { look: Look, text: str }
+
+pub fn cut_type_bind(mut p: bloodshot.FilmParams) -> CutSet fails { bloodshot.Error } {
+    CutSet {
+        look: bind_look(mut p, Defaults { seconds: 6.0, world: CHALK })?
+        text: words(mut p, "text", "Stop / waiting for the edit / just tell your agent / and it's / done in seconds", 240, "2 to 7 phrases split by /, up to 6 words each. Start with one short word; the last phrase is the loud one")?
+    }
+}
+
+const GIANT: u8 = 0u8
+const SLAB: u8 = 1u8
+const STEPS: u8 = 2u8
+const SMALL: u8 = 3u8
+const BLOCK: u8 = 4u8
+
+/// One row of letters: where its left end and baseline are, and when it comes, in seconds after its phrase does.
+struct Row { line: bloodshot.DisplayLine, x: f32, y: f32, at: f32, dark: bool }
+struct Cut { kind: u8, at: f32, long: f32, rows: Vec<Row>, box: ui.Rect, turn: f32 }
+pub struct CutType { priv k: Look, priv cuts: Vec<Cut>, priv pace: f32 }
+
+priv const WORD: f32 = 0.17
+
+priv fn letters(text: str, size: f32, face: u8) -> bloodshot.DisplayLine needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    bloodshot.DisplayLine.shape(text, bloodshot.DisplayFace { slot: face, size_pt: size })?
+}
+pub fn joined(all: Vec<str>, from: u64, to: u64) -> str {
+    let out = ""
+    for i in from..to { if i > from { out.push(" ") }; out.push(all[i]) }
+    out
+}
+/// Where to break `all` into `rows` of about the same length.
+pub fn breaks(all: Vec<str>, rows: u64) -> Vec<u64> {
+    let total: f32 = 0.0
+    for w in all { total += w.len().to_f32() + 1.0 }
+    let ends: Vec<u64> = []
+    let run: f32 = 0.0
+    for i in 0..all.len() {
+        run += all[i].len().to_f32() + 1.0
+        let need = rows - ends.len()
+        if need == 1 { continue }
+        if run >= total * (ends.len() + 1).to_f32() / rows.to_f32() - 0.8 || all.len() - i - 1 < need { ends.push(i + 1) }
+    }
+    ends.push(all.len())
+    ends
+}
+
+/// Rows that are all equally wide, as large as `w` by `h` allows, about the middle of the picture.
+priv fn poster(k: Look, all: Vec<str>, w: f32, h: f32) -> Vec<Row> needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let best: f32 = 0.0
+    let out: Vec<Row> = []
+    for n in 1..(std.num.min<u64>(all.len(), 4) + 1) {
+        let ends = breaks(all, n)
+        if ends.len() != n { continue }
+        let tall: f32 = 0.0
+        let from: u64 = 0
+        let sizes: Vec<f32> = []
+        for e in ends {
+            let one = letters(joined(all, from, e), 100.0, HEAVY)?
+            sizes.push(100.0 * w / one.width_pt)
+            tall += one.cap_pt * w / one.width_pt
+            from = e
+        }
+        let gap = w * 0.03
+        let part = std.f32.min(1.0, h / (tall + gap * (n - 1).to_f32()))
+        // Wide and full beats wide and low.
+        let score = part * std.f32.min(1.0, (tall * part) / (h * 0.8))
+        if score <= best { continue }
+        best = score
+        out = []
+        let y = k.h / 2.0 - (tall + gap * (n - 1).to_f32()) * part / 2.0
+        from = 0
+        for i in 0..n {
+            let row = letters(joined(all, from, ends[i]), sizes[i] * part, HEAVY)?
+            y += row.cap_pt
+            out.push(Row { x: k.w / 2.0 - row.width_pt / 2.0, y, at: 0.0, dark: true, line: row })
+            y += gap * part
+            from = ends[i]
+        }
+    }
+    out
+}
+
+priv fn set_cut(k: Look, kind: u8, all: Vec<str>, turn: f32) -> Cut needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let n = all.len().to_f32()
+    let rows: Vec<Row> = []
+    let box = ui.Rect.new(0.0, 0.0, k.w, k.h)
+    let long: f32 = 0.5
+    if kind == GIANT {
+        let trial = letters(joined(all, 0, all.len()), 100.0, HEAVY)?
+        let cap = k.h * (if k.tall { 0.56 } else { 0.82 })
+        let line = letters(joined(all, 0, all.len()), 100.0 * cap / trial.cap_pt, HEAVY)?
+        long = 0.35 + 0.4 * std.f32.max(0.3, line.width_pt / k.w - 0.4)
+        rows.push(Row { x: 0.0, y: k.h / 2.0 + line.cap_pt / 2.0, at: 0.0, dark: false, line })
+    } else if kind == SLAB {
+        let half = (all.len() + 1) / 2
+        let wide = k.w * 0.84
+        let top = letters(joined(all, 0, half), 100.0, HEAVY)?
+        let under = letters(joined(all, half, all.len()), 100.0, HEAVY)?
+        let size = std.f32.min(k.h * 0.3 / top.cap_pt * 100.0, 100.0 * wide / std.f32.max(top.width_pt, under.width_pt))
+        let floor = k.h * 0.5
+        let from: u64 = 0
+        for part in 0..2u64 {
+            let to = if part == 0 { half } else { all.len() }
+            let x = k.w * 0.08
+            for i in from..to {
+                let w = letters(all[i], size, HEAVY)?
+                let at = WORD * i.to_f32() + (if part == 1 { 0.16 } else { 0.0 })
+                let y = if part == 0 { floor - size * 0.13 } else { floor + size * 0.2 + w.cap_pt }
+                let next = x + w.width_pt + size * 0.24
+                rows.push(Row { x, y, at, dark: part == 1, line: w })
+                x = next
+            }
+            from = to
+        }
+        box = ui.Rect.new(0.0 - k.w, floor, k.w * 3.0, k.h)
+        long = 0.16 + WORD * n + 0.28
+    } else if kind == SMALL {
+        let size = if k.w > k.h { 62.0 } else { 52.0 }
+        let ends = breaks(all, if all.len() > 2 { 2 } else { 1 })
+        let from: u64 = 0
+        for i in 0..ends.len() {
+            let line = letters(joined(all, from, ends[i]), size, PAGE)?
+            rows.push(Row { x: k.w / 2.0 - line.width_pt / 2.0 + (i.to_f32() - (ends.len() - 1).to_f32() / 2.0) * size * 1.1, y: k.h / 2.0 + line.cap_pt / 2.0 + (i.to_f32() - (ends.len() - 1).to_f32() / 2.0) * size * 1.02, at: 0.2 * i.to_f32(), dark: false, line })
+            from = ends[i]
+        }
+        long = 0.46 + 0.16 * n
+    } else if kind == STEPS {
+        let ends = breaks(all, std.num.min<u64>(all.len(), if k.w > k.h { 3 } else { 4 }))
+        let widest: f32 = 1.0
+        let from: u64 = 0
+        let steps = (ends.len() - 1).to_f32()
+        for e in ends { widest = std.f32.max(widest, letters(joined(all, from, e), 100.0, HEAVY)?.width_pt); from = e }
+        // Each row starts half a letter further right than the last.
+        let size = std.f32.min(k.w * 0.8 / (widest / 100.0 + steps * 0.55), k.h * 0.74 / (ends.len().to_f32() * 0.86))
+        from = 0
+        for i in 0..ends.len() {
+            let line = letters(joined(all, from, ends[i]), size, HEAVY)?
+            let lead = size * 0.86
+            rows.push(Row { x: k.w / 2.0 - (widest * size / 100.0 + steps * size * 0.55) / 2.0 + i.to_f32() * size * 0.55, y: k.h / 2.0 + line.cap_pt / 2.0 + (i.to_f32() - steps / 2.0) * lead, at: WORD * from.to_f32(), dark: false, line })
+            from = ends[i]
+        }
+        long = WORD * n + 0.36
+    } else {
+        rows = poster(k, all, k.w * (if k.w > k.h { 0.7 } else { 0.72 }), k.h * (if k.tall { 0.5 } else { 0.66 }))?
+        let lo = k.w
+        let top = rows[0].y - rows[0].line.cap_pt
+        let count: f32 = 0.0
+        for r in rows { lo = std.f32.min(lo, r.x) }
+        for i in 0..rows.len() { rows[i].at = 0.3 + 0.2 * i.to_f32() }
+        let pad = k.w * 0.045
+        box = ui.Rect.new(lo - pad, top - pad, k.w - 2.0 * lo + 2.0 * pad, rows[rows.len() - 1].y - top + 2.0 * pad)
+        long = 0.3 + 0.2 * rows.len().to_f32() + 0.1
+    }
+    Cut { kind, at: 0.0, long, rows, box, turn }
+}
+
+pub fn cut_type_film(s: CutSet) -> bloodshot.Scene<CutType> needs { std.sys.Env, std.sys.Stdio, bloodshot.TextHost } fails { bloodshot.Error } {
+    load_fonts()?
+    let k = s.look
+    if s.text.contains("*") { fail bad("text: leave the *asterisks* out; the last phrase is the loud one here") }
+    let phrases: Vec<Vec<str>> = []
+    for part in s.text.replace("\\n", "/").replace("\n", "/").split("/") {
+        let all: Vec<str> = []
+        for w in part.split(" ") { if w.len > 0 { all.push(w.clone()) } }
+        if all.len() > 6 { fail bad("text: \"${part.trim()}\" has ${all.len()} words; a phrase works up to 6. Split it with another /") }
+        for w in all { if w.len() > 14 { fail bad("text: \"$w\" is too long a word to set this large; use a shorter one") } }
+        if !all.is_empty() { phrases.push(all) }
+    }
+    let n = phrases.len()
+    if n < 2 || n > 7 { fail bad("text has $n phrases; give it 2 to 7, split by /, like: Stop / waiting for it / just ask") }
+    if phrases[n - 1].len() > 5 { fail bad("text: the last phrase fills the picture, so keep it to 5 words") }
+    let cuts: Vec<Cut> = []
+    let at: f32 = 0.0
+    let loud = true
+    for i in 0..n {
+        let all = phrases[i]
+        let kind = if i == n - 1 { BLOCK }
+            else if i == 0 && all.len() == 1 && all[0].len() <= 9 { GIANT }
+            else if i == n - 2 && n > 2 { SMALL }
+            else if loud && all.len() > 1 { SLAB } else { STEPS }
+        if kind == SLAB { loud = false } else if kind == STEPS { loud = true }
+        // Loud phrases are in capitals; the quiet one stays as it was typed.
+        if kind != SMALL { for j in 0..all.len() { all[j] = all[j].upper() } }
+        let c = set_cut(k, kind, all, if i % 2 == 0 { -1.0 } else { 1.0 })?
+        c.at = at
+        at += c.long
+        cuts.push(c)
+    }
+    // Long enough to read at least, and not stretched into slow motion either.
+    let pace = std.f32.max(0.8, at / (k.dur * 0.72))
+    if pace > 1.45 { fail bad("text: too many words for ${k.dur} seconds; set seconds to ${std.f32.ceil(at / 0.72 / 1.3)} or cut some") }
+    for c in cuts {
+        let start = c.at / pace
+        if c.kind == GIANT { cue(start, "huge letters slide past, low rumbling whoosh") }
+        else if c.kind == SLAB { cue(start, "dry percussive typewriter-like hits"); cue(start + (WORD * ((c.rows.len() + 1) / 2).to_f32()) / pace, "heavy slab slides open, short thud") }
+        else if c.kind == SMALL { cue(start, "sudden hush, soft breathy swish") }
+        else if c.kind == STEPS { cue(start, "quick dry drum hits, one a word") }
+        else { cue(start, "fast spinning whoosh"); cue(start + c.rows[c.rows.len() - 1].at / pace, "huge hard slam, deep boom") }
+    }
+    film(k, "Cut type", CutType { k, cuts, pace }, bloodshot.Geometry3D {}, [], false)?
+}
+
+/// The camera `u` seconds into phrase `c`.
+priv fn CutType.shot(r: CutType, c: Cut, u: f32) -> Shot {
+    let k = r.k
+    let mid = Shot { x: k.w / 2.0, y: k.h / 2.0, zoom: 1.0 }
+    let drift = if k.push > 0.0 { 1.0 } else { 0.0 }
+    if c.kind == GIANT {
+        let w = c.rows[0].line.width_pt
+        let edge = k.w * 0.05
+        if w < k.w - 2.0 * edge { return Shot { x: w / 2.0, zoom: 1.0 + 0.1 * drift * u, ..mid } }
+        // Never stands still: a slow start, then it runs to the last letter.
+        let go = ui.clamp01(u / c.long)
+        return Shot { x: mix(k.w / 2.0 - edge, w - k.w / 2.0 + edge, 0.25 * go + 0.75 * ease_move(go)), ..mid }
+    }
+    if c.kind == SLAB {
+        let open = ease_out((u - r.opens(c)) / 0.3)
+        return Shot { y: k.h * (0.5 - 0.16 * (1.0 - open)), zoom: 1.0 + 0.06 * (1.0 - open) + 0.03 * drift * u, ..mid }
+    }
+    if c.kind == SMALL { return Shot { zoom: 1.0 + 0.07 * drift * u, lean: c.turn * 58.0 * (1.0 - ease_out(u / 0.34)), ..mid } }
+    if c.kind == STEPS { return Shot { zoom: 1.0 + 0.05 * drift * u, lean: c.turn * (if k.w > k.h { 8.0 } else { 11.0 }), ..mid } }
+    let left = std.f32.max(0.1, k.dur * r.pace - c.at - c.long)
+    let rest = drift * std.f32.max(0.0, u - c.long) / left
+    let spin = ease_out(u / 0.34)
+    let shot = Shot { lean: mix(75.0, -7.0, spin) - 2.5 * rest, zoom: 1.0 + 0.08 * rest, ..mid }
+    shot.knocked(u, c.rows[c.rows.len() - 1].at, if drift > 0.0 { 1.3 } else { 0.0 })
+}
+/// When the slab under the words opens.
+priv fn CutType.opens(r: CutType, c: Cut) -> f32 {
+    for w in c.rows { if w.dark { return w.at - 0.14 } }
+    0.0
+}
+
+impl bloodshot.Painter for CutType {
+    fn draw(r: CutType, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        let k = r.k
+        let t0 = k.clock(sample)
+        let t = t0 * r.pace
+        let now: u64 = 0
+        for i in 0..r.cuts.len() { if t + 0.0001 >= r.cuts[i].at { now = i } }
+        let c = r.cuts[now]
+        let u = t - c.at
+        let gap = k.shutter() / 2.0 * r.pace
+        let shot = r.shot(c, u).moving(r.shot(c, std.f32.max(0.0, u - gap)), r.shot(c, u + gap))
+        v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            if k.backdrop {
+                stage.fill_polygon([spot(0.0 - k.w, 0.0 - k.h), spot(k.w * 2.0, 0.0 - k.h), spot(k.w * 2.0, k.h * 2.0), spot(0.0 - k.w, k.h * 2.0)], k.bg, 1.0)
+                stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { print_tooth: 0.55, vignette: 0.28, grain: 0.05, grain_seed: 11u32 })
+            }
+            let flat = bloodshot.gpu.LayerTransform { opacity: k.presence(t0) }
+            if c.kind == SLAB {
+                stage.layer_begin(v, flat)
+                let open = ease_out((u - r.opens(c)) / 0.22)
+                k.slab(mut stage, shot, ui.Rect.new(c.box.x, c.box.y, c.box.w, mix(5.0, c.box.h, open)), 0.0, k.accent)
+            } else if c.kind == BLOCK {
+                stage.layer_begin(v, flat)
+                // A small square first, which then becomes the block.
+                let grow = ease_out(u / 0.34)
+                let w = mix(k.h * 0.1, c.box.w, grow)
+                let h = mix(k.h * 0.1, c.box.h, grow)
+                k.slab(mut stage, shot, ui.Rect.new(k.w / 2.0 - w / 2.0, k.h / 2.0 - h / 2.0, w, h), 0.0, k.accent)
+                let hit = c.rows[c.rows.len() - 1].at
+                k.chips(mut stage, shot, c.box, (u - hit) / r.pace)
+            }
+            k.scene(mut stage, v, t0, shot)
+            for w in c.rows {
+                let s = u - w.at
+                if s < -0.0001 { continue }
+                // Words come in hard: three frames from too big to right.
+                let over = if c.kind == BLOCK { 0.28 } else if c.kind == STEPS || c.kind == SLAB { 0.1 } else { 0.0 }
+                let size = 1.0 + over * (1.0 - ease_out(s / 0.13))
+                let mid = k.seen(shot, w.x + w.line.width_pt / 2.0, w.y - w.line.cap_pt / 2.0)
+                let ink = if w.dark { on_color(k.accent) } else { k.ink }
+                w.line.draw(mut stage, bloodshot.DisplaySpot { x: mid.x, y: mid.y + w.line.cap_pt * shot.zoom * size / 2.0, scale: shot.zoom * size, ink })
+            }
+            if k.backdrop { k.motes(mut stage, v, t0) }
+        }
+    }
+}
+
+/// Chips of chalk knocked off the edges of the block when the last word hits it.
+priv fn Look.chips(k: Look, mut stage: bloodshot.Stage, s: Shot, b: ui.Rect, t: f32) {
+    if t <= 0.0 || t > 0.9 { return }
+    for i in 0..46u64 {
+        let side = i % 4
+        let along = 0.5 + 0.5 * jitter(21u32, i)
+        let x = if side == 0 { b.x } else if side == 1 { b.right() } else { b.x + b.w * along }
+        let y = if side == 2 { b.y } else if side == 3 { b.bottom() } else { b.y + b.h * along }
+        let speed = 120.0 + 260.0 * (0.5 + 0.5 * jitter(22u32, i))
+        let go = (1.0 - std.f32.exp(-5.0 * t)) / 5.0 * speed
+        let dx = (if side == 0 { -1.0 } else if side == 1 { 1.0 } else { 0.5 * jitter(23u32, i) }) * go
+        let dy = (if side == 2 { -1.0 } else if side == 3 { 1.0 } else { 0.5 * jitter(24u32, i) }) * go + 130.0 * t * t
+        let q = (1.6 + 3.0 * (0.5 + 0.5 * jitter(25u32, i))) * (1.0 - t / 0.9)
+        let p = k.held(s, x + dx, y + dy)
+        let a = jitter(26u32, i) * 3.0 + t * 7.0
+        stage.fill_polygon([spot(p.x + q * std.f32.cos(a), p.y + q * std.f32.sin(a)), spot(p.x + q * std.f32.cos(a + 2.0), p.y + q * std.f32.sin(a + 2.0)), spot(p.x + q * std.f32.cos(a + 4.3), p.y + q * std.f32.sin(a + 4.3))], k.accent, 1.0)
+    }
+}
+/// Dust on the film, somewhere else eight times a second.
+priv fn Look.motes(k: Look, mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, t: f32) {
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: 1.0 })
+    let seed = std.f32.floor(t * 8.0 + 0.01).to_u32() * 7u32
+    for i in 0..16u64 {
+        let x = k.w * (0.5 + 0.5 * jitter(seed, i))
+        let y = k.h * (0.5 + 0.5 * jitter(seed + 1u32, i))
+        let q = 0.5 + 0.7 * (0.5 + 0.5 * jitter(seed + 2u32, i))
+        stage.fill_polygon([spot(x - q, y), spot(x, y - q), spot(x + q * 1.4, y), spot(x, y + q)], bloodshot.mix_color(k.ink, k.bg, 0.45), 0.5)
+    }
+}

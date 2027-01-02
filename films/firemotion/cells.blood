@@ -1,0 +1,192 @@
+/// A sheet of square cells, drawn on in code and shown as letters of a font whose 256 letters are every way to fill a block
+/// four cells wide and two high. Greys are made by dithering: a cell is filled when the shade beats its place in the pattern.
+namespace bloodshot.firemotion
+
+/// Points to a cell.
+pub const CELL: f32 = 4.0
+pub struct Sheet { pub w: u64, pub h: u64, c: Vec<u8> }
+
+const BLOCKS: str = "⠀⠁⠂⠃⠄⠅⠆⠇⠈⠉⠊⠋⠌⠍⠎⠏⠐⠑⠒⠓⠔⠕⠖⠗⠘⠙⠚⠛⠜⠝⠞⠟⠠⠡⠢⠣⠤⠥⠦⠧⠨⠩⠪⠫⠬⠭⠮⠯⠰⠱⠲⠳⠴⠵⠶⠷⠸⠹⠺⠻⠼⠽⠾⠿⡀⡁⡂⡃⡄⡅⡆⡇⡈⡉⡊⡋⡌⡍⡎⡏⡐⡑⡒⡓⡔⡕⡖⡗⡘⡙⡚⡛⡜⡝⡞⡟⡠⡡⡢⡣⡤⡥⡦⡧⡨⡩⡪⡫⡬⡭⡮⡯⡰⡱⡲⡳⡴⡵⡶⡷⡸⡹⡺⡻⡼⡽⡾⡿⢀⢁⢂⢃⢄⢅⢆⢇⢈⢉⢊⢋⢌⢍⢎⢏⢐⢑⢒⢓⢔⢕⢖⢗⢘⢙⢚⢛⢜⢝⢞⢟⢠⢡⢢⢣⢤⢥⢦⢧⢨⢩⢪⢫⢬⢭⢮⢯⢰⢱⢲⢳⢴⢵⢶⢷⢸⢹⢺⢻⢼⢽⢾⢿⣀⣁⣂⣃⣄⣅⣆⣇⣈⣉⣊⣋⣌⣍⣎⣏⣐⣑⣒⣓⣔⣕⣖⣗⣘⣙⣚⣛⣜⣝⣞⣟⣠⣡⣢⣣⣤⣥⣦⣧⣨⣩⣪⣫⣬⣭⣮⣯⣰⣱⣲⣳⣴⣵⣶⣷⣸⣹⣺⣻⣼⣽⣾⣿"
+const BAYER: [f32; 16] = [0.03125, 0.53125, 0.15625, 0.65625, 0.78125, 0.28125, 0.90625, 0.40625, 0.21875, 0.71875, 0.09375, 0.59375, 0.96875, 0.46875, 0.84375, 0.34375]
+
+pub fn Sheet.new(k: Look, fill: u8) -> Sheet {
+    let w = (k.w / CELL).to_u64()
+    let h = (k.h / CELL).to_u64()
+    let c: Vec<u8> = []
+    for _i in 0..w * h { c.push(fill) }
+    Sheet { w, h, c }
+}
+/// One cell, filled if `shade` (0 to 1) is enough for its place in the pattern.
+pub fn Sheet.dot(mut s: Sheet, x: u64, y: u64, shade: f32, ink: u8) {
+    if x < s.w && y < s.h && shade > BAYER[(y % 4) * 4 + x % 4] { s.c[y * s.w + x] = ink }
+}
+pub fn Sheet.at(s: Sheet, x: u64, y: u64) -> u8 { s.c[y * s.w + x] }
+priv fn edge(v: f32, most: u64) -> u64 { if v <= 0.0 { 0 } else { std.num.min<u64>(std.f32.ceil(v).to_u64(), most) } }
+
+/// Any shape, its shade going from `a` at the top to `b` at the foot.
+pub fn Sheet.poly(mut s: Sheet, pts: Vec<ui.canvas.Pt>, a: f32, b: f32, ink: u8) {
+    let top = pts[0].y
+    let foot = top
+    for p in pts { top = std.f32.min(top, p.y); foot = std.f32.max(foot, p.y) }
+    for y in edge(top - 0.5, s.h)..edge(foot - 0.5, s.h) {
+        let mid = y.to_f32() + 0.5
+        let cuts: Vec<f32> = []
+        for i in 0..pts.len() {
+            let p = pts[i]
+            let q = pts[(i + 1) % pts.len()]
+            if (p.y <= mid) != (q.y <= mid) { cuts.push(p.x + (q.x - p.x) * (mid - p.y) / (q.y - p.y)) }
+        }
+        // Few enough to sort by hand.
+        for i in 1..cuts.len() { let j = i; while j > 0 && cuts[j] < cuts[j - 1] { let was = cuts[j]; cuts[j] = cuts[j - 1]; cuts[j - 1] = was; j -= 1 } }
+        let shade = mix(a, b, (mid - top) / std.f32.max(1.0, foot - top))
+        let i: u64 = 0
+        while i + 1 < cuts.len() {
+            for x in edge(cuts[i] - 0.5, s.w)..edge(cuts[i + 1] - 0.5, s.w) { s.dot(x, y, shade, ink) }
+            i += 2
+        }
+    }
+}
+/// A disc with a halo: solid to `r`, then fading out over `halo`.
+pub fn Sheet.sun(mut s: Sheet, c: ui.canvas.Pt, r: f32, halo: f32, glow: u8, ink: u8) {
+    let out = r + halo
+    for y in edge(c.y - out, s.h)..edge(c.y + out, s.h) { for x in edge(c.x - out, s.w)..edge(c.x + out, s.w) {
+        let dx = x.to_f32() + 0.5 - c.x
+        let dy = y.to_f32() + 0.5 - c.y
+        let d = std.f32.sqrt(dx * dx + dy * dy)
+        if d <= r { s.dot(x, y, 1.0, ink) } else if halo > 0.0 { let u = 1.0 - (d - r) / halo; if u > 0.0 { s.dot(x, y, u * u * 0.9, glow) } }
+    } }
+}
+/// How letters stand on the sheet: the middle of their block, their size and lean.
+@derive(Copy)
+pub struct Stand { pub x: f32, pub y: f32, pub size: f32, pub lean: f32 = 0.0, pub sheer: f32 = 0.0 }
+/// A phrase as outlines about its own middle, one unit wide at most.
+pub struct Sign { pub rows: Vec<bloodshot.DisplayLine>, pub lefts: Vec<f32>, pub foots: Vec<f32>, pub wide: f32, pub high: f32, pub cap: f32 }
+
+/// A phrase in lines that fill `w` by `h` best.
+pub fn sign(all: Vec<str>, w: f32, h: f32, face: u8) -> Sign needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let out = Sign { rows: [], lefts: [], foots: [], wide: 1.0, high: 1.0, cap: 1.0 }
+    let best: f32 = 0.0
+    for n in 1..std.num.min<u64>(all.len(), 3) + 1 {
+        let ends = breaks(all, n)
+        if ends.len() != n { continue }
+        let rows: Vec<bloodshot.DisplayLine> = []
+        let wide: f32 = 0.0
+        let from: u64 = 0
+        for e in ends {
+            let row = bloodshot.DisplayLine.shape(joined(all, from, e), bloodshot.DisplayFace { slot: face, size_pt: 100.0, tracking_em: 0.01 })?
+            wide = std.f32.max(wide, row.width_pt)
+            rows.push(row)
+            from = e
+        }
+        let cap = rows[0].cap_pt
+        let high = cap * (1.0 + 1.24 * (n - 1).to_f32())
+        let size = std.f32.min(w / wide, h / high)
+        if size <= best { continue }
+        best = size
+        let lefts: Vec<f32> = []
+        let foots: Vec<f32> = []
+        for i in 0..n { lefts.push((0.0 - rows[i].width_pt / 2.0) * size); foots.push((0.0 - high / 2.0 + cap * (1.0 + 1.24 * i.to_f32())) * size) }
+        out = Sign { rows, lefts, foots, wide: wide * size, high: high * size, cap: cap * size }
+    }
+    out
+}
+/// How many letters there are, for moving them one by one.
+pub fn Sign.count(g: Sign) -> u64 { let n: u64 = 0; for r in g.rows { n += r.len() }; n }
+
+/// Draws letter `only` of the sign, or all of them.
+pub fn Sheet.letters(mut s: Sheet, g: Sign, at: Stand, a: f32, b: f32, ink: u8, only: Option<u64> = .None) {
+    let c = std.f32.cos(radians(at.lean))
+    let d = std.f32.sin(radians(at.lean))
+    let n: u64 = 0
+    for i in 0..g.rows.len() {
+        let l = g.rows[i]
+        let size = g.cap / l.cap_pt * l.up
+        for j in 0..l.len() {
+            let skip = if only is .Some(o) { o != n } else { false }
+            n += 1
+            if skip { continue }
+            let cl = l.layout.clusters[j]
+            let x0 = g.lefts[i] + (l.cluster_mid_x(j) - cl.advance * l.up * 0.5) * g.cap / l.cap_pt
+            for q in l.layout.cluster_triangles(j) {
+                let pts: Vec<ui.canvas.Pt> = []
+                for e in [(q.ax, q.ay), (q.bx, q.by), (q.cx, q.cy)] {
+                    let y = (g.foots[i] + e.1 * size) * at.size
+                    let x = (x0 + e.0 * size) * at.size - y * at.sheer
+                    pts.push(spot(at.x + x * c - y * d, at.y + x * d + y * c))
+                }
+                s.tri(pts[0], pts[1], pts[2], a, b, at.y - g.high * at.size / 2.0, at.y + g.high * at.size / 2.0, ink)
+            }
+        }
+    }
+}
+/// Cells whose middle is inside the triangle. The shade goes from `a` at height `top` to `b` at `foot`.
+priv fn Sheet.tri(mut s: Sheet, p: ui.canvas.Pt, q: ui.canvas.Pt, r: ui.canvas.Pt, a: f32, b: f32, top: f32, foot: f32, ink: u8) {
+    let y0 = std.f32.min(p.y, std.f32.min(q.y, r.y))
+    let y1 = std.f32.max(p.y, std.f32.max(q.y, r.y))
+    for y in edge(y0 - 0.5, s.h)..edge(y1 - 0.5, s.h) {
+        let m = y.to_f32() + 0.5
+        let lo: f32 = 100000.0
+        let hi: f32 = 0.0 - 100000.0
+        for e in [(p, q), (q, r), (r, p)] {
+            if (e.0.y <= m) == (e.1.y <= m) { continue }
+            let x = e.0.x + (e.1.x - e.0.x) * (m - e.0.y) / (e.1.y - e.0.y)
+            lo = std.f32.min(lo, x)
+            hi = std.f32.max(hi, x)
+        }
+        if hi < lo { continue }
+        let shade = mix(a, b, ui.clamp01((m - top) / std.f32.max(1.0, foot - top)))
+        for x in edge(lo - 0.5, s.w)..edge(hi - 0.5, s.w) { s.dot(x, y, shade, ink) }
+    }
+}
+
+/// Puts the sheet in the picture. `inks` are the colours of cells 1, 2, ...; cells of 0 stay clear.
+pub fn Sheet.show(s: Sheet, mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, inks: Vec<ui.Color>) {
+    for n in 0..inks.len() {
+        let ink = (n + 1).to_u8()
+        for row in 0..(s.h + 1) / 2 {
+            let out = ""
+            let to: u64 = 0
+            for col in 0..(s.w + 3) / 4 {
+                let bits: u64 = 0
+                let one: u64 = 1
+                for j in 0..2u64 { for i in 0..4u64 {
+                    let x = col * 4 + i
+                    let y = row * 2 + j
+                    if x < s.w && y < s.h && s.c[y * s.w + x] == ink { bits += one }
+                    one *= 2
+                } }
+                out.push(BLOCKS[bits * 3..bits * 3 + 3])
+                if bits > 0 { to = out.len }
+            }
+            if to > 0 { put(mut v, mut stage, "c$n-$row", out[0..to].clone(), 0.0, row.to_f32() * CELL * 2.0 + LIFT, CELL * 4.0, CELLS, inks[n]) }
+        }
+    }
+}
+const LIFT: f32 = 0.0
+/// Lets `b` through, cell by cell in the pattern's order, as `u` goes from 0 to 1.
+pub fn Sheet.melt(mut s: Sheet, b: Sheet, u: f32) {
+    for y in 0..s.h { for x in 0..s.w { if u > BAYER[(y % 4) * 4 + x % 4] { s.c[y * s.w + x] = b.c[y * s.w + x] } } }
+}
+/// A whole row shaded alike.
+pub fn Sheet.row(mut s: Sheet, y: u64, shade: f32, ink: u8) { for x in 0..s.w { s.dot(x, y, shade, ink) } }
+/// Smooth noise from 0 to 1.
+pub fn cloud(seed: u32, x: f32, y: f32) -> f32 {
+    let i = std.f32.floor(x)
+    let j = std.f32.floor(y)
+    let u = x - i
+    let v = y - j
+    let a = u * u * (3.0 - 2.0 * u)
+    let b = v * v * (3.0 - 2.0 * v)
+    let n = (i + 4096.0).to_u64() + (j + 4096.0).to_u64() * 8192
+    mix(mix(jitter(seed, n), jitter(seed, n + 1), a), mix(jitter(seed, n + 8192), jitter(seed, n + 8193), a), b) * 0.5 + 0.5
+}
+/// The middle of letter `n` across the sign, and half its width.
+pub fn Sign.middle(g: Sign, n: u64) -> (f32, f32) {
+    let left = n
+    for i in 0..g.rows.len() {
+        let l = g.rows[i]
+        if left < l.len() { let size = g.cap / l.cap_pt; return (g.lefts[i] + l.cluster_mid_x(left) * size, l.layout.clusters[left].advance * l.up * size / 2.0) }
+        left -= l.len()
+    }
+    (0.0, 0.0)
+}

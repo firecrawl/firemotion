@@ -1,166 +1,264 @@
-/// A picture the camera moves in on while a pen circles, boxes, underlines or points at one spot, then names it.
+/// A photo or screenshot, looked at closely. The camera jumps from detail to detail, a pen marks each and a note says what
+/// it is, then it draws back to show them all. After Chris Moran's "How VOX Directs Your Attention".
 namespace bloodshot.firemotion
 
-pub struct AnnotateSet { look: Look, image: str, x: f32, y: f32, w: f32, h: f32, mark: str, label: str, zoom: f32 }
+pub struct AnnotateSet { look: Look, image: str, spots: str, zoom: f32 }
 
 pub fn annotate_bind(mut p: bloodshot.FilmParams) -> AnnotateSet fails { bloodshot.Error } {
-    let look = bind_look(mut p, Defaults { seconds: 5.0, world: PRINT })?
     AnnotateSet {
-        look
-        image: words(mut p, "image", "", 1024, "Path to a PNG or JPEG. Empty uses the sample")?
-        x: amount(mut p, "x", 82.4, 0.0, 100.0, "Left edge of the spot, percent of the picture's width")?
-        y: amount(mut p, "y", 26.0, 0.0, 100.0, "Top edge of the spot, percent of the picture's height")?
-        w: amount(mut p, "w", 11.5, 1.0, 100.0, "Width of the spot, percent")?
-        h: amount(mut p, "h", 68.0, 1.0, 100.0, "Height of the spot, percent")?
-        mark: pick(mut p, "mark", "circle", ["circle", "box", "underline", "arrow"], "What the pen draws")?
-        label: words(mut p, "label", "The biggest one", 80, "Name for the spot. Empty for none")?
-        zoom: amount(mut p, "zoom", 1.8, 1.0, 4.0, "How close the camera gets to the spot. It stops where the mark would leave the picture")?
+        look: bind_look(mut p, Defaults { seconds: 7.0, world: PRINT })?
+        image: words(mut p, "image", "", 1024, "Path to a PNG or JPEG, best 2000 dots wide or more. Empty uses the sample")?
+        spots: words(mut p, "spots", "box 66.9 17.4 4.3 8.0 Crosshairs on the camera's own glass; circle 59.6 77.0 6.4 9.5 Grey with moon dust; arrow 50.3 11.8 1.8 4.6 Neil Armstrong, taking this photo", 600, "One to four details in the order to visit, split by ;. Each is a mark (circle, box, underline or arrow), then the left edge, top edge, width and height in percent of the picture, then a short note. Put the best last")?
+        zoom: amount(mut p, "zoom", 3.0, 1.2, 5.0, "The closest the camera gets to a detail. Lower it if the picture is small or looks soft")?
     }
 }
 
-pub struct Annotate { priv k: Look, priv a: f32, priv spot: ui.Rect, priv mark: str, priv label: Block, priv zoom: f32, priv pen: ui.Color }
+priv struct Detail { mark: str, box: ui.Rect, note: Block, at: f32, zoom: f32 }
+pub struct Annotate { priv k: Look, priv a: f32, priv details: Vec<Detail>, priv back: f32, priv w: f32, priv h: f32 }
 
-pub fn annotate_film(s: AnnotateSet) -> bloodshot.Scene<Annotate> needs { std.sys.Env, std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+/// The jump to a detail, then the pen, then the note, then time to read it.
+priv const JUMP: f32 = 0.5
+priv const INK: f32 = 0.4
+priv const NOTE: f32 = 0.3
+priv const AWAY: f32 = 0.75
+
+priv fn details(text: str, k: Look, w: f32, h: f32, zoom: f32) -> Vec<Detail> needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let out: Vec<Detail> = []
+    for raw in text.split(";") {
+        let bits: Vec<str> = []
+        for b in raw.trim().split(" ") { if b.len > 0 { bits.push(b.clone()) } }
+        if bits.is_empty() { continue }
+        let how = bits[0].clone()
+        if how != "circle" && how != "box" && how != "underline" && how != "arrow" { fail bad("spots: \"$how\" isn't a mark; start each with circle, box, underline or arrow") }
+        if bits.len() < 6 { fail bad("spots: \"${raw.trim()}\" needs a mark, four numbers and a note, like: circle 40 20 10 12 The door") }
+        let n: Vec<f32> = []
+        for i in 1..5 { n.push((try { std.num.parse_f64(bits[i].replace("%", ""))? } catch { _ => fail bad("spots: \"${bits[i]}\" should be a number, a percentage of the picture") }).to_f32()) }
+        if n[0] < 0.0 || n[1] < 0.0 || n[2] <= 0.0 || n[3] <= 0.0 || n[0] + n[2] > 100.5 || n[1] + n[3] > 100.5 { fail bad("spots: \"${raw.trim()}\" runs off the picture; left + width and top + height must be at most 100") }
+        let say = bits[5].clone()
+        for i in 6..bits.len() { say = "$say ${bits[i]}" }
+        if say.len > 60 { fail bad("spots: \"$say\" is too long to read in a second; keep notes under 60 letters") }
+        let note = fit("spots", say, Fit { face: k.head, w: if k.tall || k.square { 360.0 } else { 330.0 }, h: 120.0, size: if k.tall { 46.0 } else { 42.0 }, least: 24.0, lead: 1.0, lines: 3 })?
+        let box = ui.Rect.new(n[0] / 100.0 * w, n[1] / 100.0 * h, n[2] / 100.0 * w, n[3] / 100.0 * h)
+        // The detail takes up to a third of the picture, and the photo always fills the frame.
+        let close = std.f32.max(std.f32.max(k.w / w, k.h / h) * 1.07, std.f32.min(zoom, std.f32.min(k.w * 0.34 / box.w, k.h * 0.4 / box.h)))
+        out.push(Detail { mark: how, box, note, at: 0.0, zoom: close })
+    }
+    if out.is_empty() { fail bad("spots is empty") }
+    if out.len() > 4 { fail bad("spots: ${out.len()} details are too many to follow; use up to 4, or make two videos") }
+    out
+}
+
+pub fn annotate_film(s: AnnotateSet) -> bloodshot.Scene<Annotate> needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
     load_fonts()?
     let k = s.look
-    if s.x + s.w > 100.5 || s.y + s.h > 100.5 { fail bad("the spot runs off the picture: x + w and y + h must be at most 100") }
-    let path = if s.image == "" { "${home()}/assets/sample.png" } else { s.image.clone() }
+    let path = if s.image == "" { "${home()}/assets/moon.jpg" } else { s.image.clone() }
     let a = aspect(path)?
-    let label = fit("label", s.label, Fit { face: k.head, w: k.safe().w * 0.8, h: 80.0, size: if k.tall { 30.0 } else { 32.0 }, least: 16.0, lead: 1.2, lines: 2 })?
-    film(k, "Annotate", Annotate { k, a, spot: ui.Rect.new(s.x / 100.0, s.y / 100.0, s.w / 100.0, s.h / 100.0), mark: s.mark.clone(), label, zoom: s.zoom, pen: k.raw },
-        bloodshot.Geometry3D {}, [bloodshot.ImageSpec { slot: 1u32, path }])?
+    // The whole picture shows; when its shape is nearly the frame's it fills it.
+    let fits = std.f32.min(k.w, k.h * a)
+    let fills = std.f32.max(k.w, k.h * a)
+    let w = if fills / fits < 1.13 { fills } else { fits }
+    let h = w / a
+    let found = details(s.spots, k, w, h, s.zoom)?
+    // Each stays as long as its note takes to read.
+    let at: f32 = 0.75
+    for i in 0..found.len() {
+        found[i].at = at
+        at += JUMP + INK + NOTE + 0.25 + 0.06 * found[i].note.count().to_f32()
+    }
+    let pace = k.pace((at + AWAY) * 0.85)
+    cue(0.0, "quiet room tone, a camera shutter click")
+    for d in found {
+        cue(d.at / pace, "fast whoosh closing in")
+        cue((d.at + JUMP) / pace, "felt pen drawn quickly on a glossy photo")
+        cue((d.at + JUMP + INK) / pace, "paper note slapped down")
+    }
+    cue(at / pace, "deep whoosh pulling back")
+    film(k, "Annotate", Annotate { k, a, details: found, back: at, w, h }, bloodshot.Geometry3D {}, [bloodshot.ImageSpec { slot: 1u32, path }], false)?
 }
 
-/// Where the spot may sit so the picture stays inside the frame, or keeps covering it once it is bigger.
-priv fn hold(want: f32, inside: f32, size: f32, lo: f32, hi: f32) -> f32 {
-    let a = lo + 16.0 + inside
-    let b = hi - 16.0 - size + inside
-    std.f32.max(std.f32.min(a, b), std.f32.min(std.f32.max(a, b), want))
+/// Where the camera looks when it is on a detail, leaving room for its note, without leaving the photo.
+priv fn Annotate.rest(r: Annotate, i: u64) -> Shot {
+    let k = r.k
+    let d = r.details[i]
+    // A little spare, as the camera leans.
+    let half_w = k.w * 0.512 / d.zoom
+    let half_h = k.h * 0.525 / d.zoom
+    let cx = d.box.x + d.box.w / 2.0
+    let cy = d.box.y + d.box.h / 2.0
+    let x = if k.tall || k.square { cx } else { cx + (if r.right(d) { 0.17 } else { -0.17 }) * k.w / d.zoom }
+    let y = if k.tall || k.square { cy + 0.08 * k.h / d.zoom } else { cy }
+    Shot { x: std.f32.max(half_w, std.f32.min(r.w - half_w, x)), y: std.f32.max(half_h, std.f32.min(r.h - half_h, y)), zoom: d.zoom, lean: if i % 2 == 0 { -1.6 } else { 1.4 } }
 }
-priv fn inside(x: f32, y: f32, w: f32, h: f32, px: f32, py: f32) -> ui.canvas.Pt { at(std.f32.max(x, std.f32.min(x + w, px)), std.f32.max(y, std.f32.min(y + h, py))) }
-priv fn at(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
+/// Notes stand on the outer side, clear of what is in the middle, unless the edge is too near.
+priv fn Annotate.right(r: Annotate, d: Detail) -> bool {
+    let at = (d.box.x + d.box.w / 2.0) / r.w
+    (at > 0.55 && at < 0.8) || at < 0.2
+}
+
+/// The camera, in the photo's own measure.
+priv fn Annotate.camera(r: Annotate, t0: f32) -> Shot {
+    let k = r.k
+    let t = t0 * k.pace((r.back + AWAY) * 0.85)
+    let drift = 1.2 * k.push
+    let whole = Shot { x: r.w / 2.0, y: r.h / 2.0, zoom: 1.0 }
+    if k.push == 0.0 { return whole }
+    let shot = Shot { zoom: 1.0 + drift * ui.clamp01(t / 0.9), ..whole }
+    for i in 0..r.details.len() {
+        let d = r.details[i]
+        let rest = r.rest(i)
+        shot = shot.to(Shot { zoom: rest.zoom * (1.0 + 0.7 * drift * ui.clamp01((t - d.at) / 1.8)), ..rest }, (t - d.at) / JUMP)
+    }
+    shot.to(Shot { zoom: 1.0 + drift * ui.clamp01((t - r.back) / 3.0), ..whole }, (t - r.back) / AWAY)
+}
 
 impl bloodshot.Painter for Annotate {
     fn draw(r: Annotate, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
-        let k = Look { push: 0.0, ..r.k }
-        // The pen is redrawn 12 times a second, like cut paper. The camera glides.
+        let k = r.k
         let t0 = k.clock(sample)
-        let g0 = bloodshot.secs(sample.t_ns)
-        let pace = k.pace(2.4)
-        let t = t0 * pace
-        let g = g0 * pace
-        let area = if k.tall { ui.Rect.new(24.0, 130.0, k.w - 48.0, 600.0) } else { ui.Rect.new(48.0, 32.0, k.w - 96.0, k.h - 64.0) }
-        let w = std.f32.min(area.w, area.h * r.a)
-        let h = w / r.a
-        let x = (k.w - w) / 2.0
-        let y = area.y + (area.h - h) / 2.0
-        // The camera closes in on the spot, but never so far that the mark leaves the frame.
-        let sx = x + (r.spot.x + r.spot.w / 2.0) * w
-        let sy = y + (r.spot.y + r.spot.h / 2.0) * h
-        let most = std.f32.max(1.0, std.f32.min(if r.k.push > 0.0 { r.zoom } else { 1.0 }, std.f32.min((k.w - 120.0) / (r.spot.w * w), (k.h - 130.0) / (r.spot.h * h))))
-        // The whole picture first, long enough to know what it is, then one fast push.
-        let rest = Shot { x: 0.0, y: 0.0, zoom: 1.0 }
-        let shot = rest.to(Shot { x: 1.0, zoom: most, ..rest }, (g - 0.75) / 0.5)
-        let u = shot.x
-        let z = shot.zoom * (1.0 + 0.4 * r.k.push * g0 / k.dur)
-        let drift = ui.clamp01((most - 1.0) * 2.5) * u
-        let middle = if k.tall { 430.0 } else { k.h / 2.0 }
-        let gx = hold(mix(sx, k.w / 2.0, drift), (r.spot.x + r.spot.w / 2.0) * w * z, w * z, 0.0, k.w)
-        let gy = hold(mix(sy, middle, drift), (r.spot.y + r.spot.h / 2.0) * h * z, h * z, if k.tall { 100.0 } else { 0.0 }, if k.tall { 760.0 } else { k.h })
-        let come = arrive(g, 0.0, 0.5)
-        // The picture is drawn at its size on screen, so it is as sharp up close as its file.
-        let px = gx + (x - sx) * z
-        let py = gy + (y - sy) * z
-        let pw = w * z
-        let ph = h * z
+        let t = t0 * k.pace((r.back + AWAY) * 0.85)
+        let gap = k.shutter() / 2.0
+        let shot = r.camera(t0).moving(r.camera(t0 - gap), r.camera(t0 + gap))
+        let away = if k.push == 0.0 { 1.0 } else { ease_move((t - r.back) / AWAY) }
+        let come = arrive(t, 0.0, 0.5)
         v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-            k.ground(mut stage, mut v, t0, shot, 0.5, 0.5, 0.6 * flare(t, 1.85))
-            k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform { ty: (1.0 - come) * 30.0, opacity: ui.clamp01(come * 1.6) })
-            panel(mut v, "frame", ui.Rect.new(px - 6.0 * z, py - 6.0 * z, pw + 12.0 * z, ph + 12.0 * z), bloodshot.PanelSpec { fill: rgb(0xFFFFFFu32), shadow_alpha: 0.3 })
-            stage.image(1u32, ui.Rect.new(px, py, pw, ph), 1.0)
-            // The rest of the picture falls into shadow, so the eye goes to the spot.
-            let shade = 0.42 * ease_move((g - 1.05) / 0.5)
-            if shade > 0.0 {
-                k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform {})
-                let ex = (r.spot.w * w * 0.62 + 12.0) * z
-                let ey = (r.spot.h * h * 0.55 + 12.0) * z
-                for i in 0..48 {
-                    let a0 = 6.2831853 * i.to_f32() / 48.0
-                    let a1 = 6.2831853 * (i + 1).to_f32() / 48.0
-                    for band in 0..2 {
-                        let r0: f32 = if band == 0 { 1.0 } else { 1.35 }
-                        let r1: f32 = if band == 0 { 1.35 } else { 60.0 }
-                        let c0 = fade(rgb(0x000000u32), if band == 0 { 0.0 } else { shade })
-                        let c1 = fade(rgb(0x000000u32), shade)
-                        stage.fill_quad_gradient([
-                            inside(px, py, pw, ph, gx + ex * r0 * std.f32.cos(a0), gy + ey * r0 * std.f32.sin(a0)), inside(px, py, pw, ph, gx + ex * r1 * std.f32.cos(a0), gy + ey * r1 * std.f32.sin(a0))
-                            inside(px, py, pw, ph, gx + ex * r1 * std.f32.cos(a1), gy + ey * r1 * std.f32.sin(a1)), inside(px, py, pw, ph, gx + ex * r0 * std.f32.cos(a1), gy + ey * r0 * std.f32.sin(a1))
-                        ], [c0, c1, c1, c0])
-                    }
-                }
+            let photo = k.photo(shot, ui.Rect.new(0.0, 0.0, r.w, r.h))
+            if k.backdrop {
+                k.ground(mut stage, mut v, t0, shot, 0.5, 0.5)
+                // A photo of another shape stands in front of itself, large, dark and out of focus.
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: 0.5 * k.presence(t0), blur_px: 60.0 })
+                let big = std.f32.max(k.w, k.h * r.a) * 1.15
+                stage.image(1u32, ui.Rect.new((k.w - big) / 2.0, (k.h - big / r.a) / 2.0, big, big / r.a), 1.0)
             }
-            // Pen and label keep their own size whatever the zoom.
-            k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform {})
-            let bw = r.spot.w * w * z
-            let bh = r.spot.h * h * z
-            let b = ui.Rect.new(gx - bw / 2.0, gy - bh / 2.0, bw, bh)
-            let seed = 3u32 + (if k.stepped { boil(t0) } else { 0u32 })
-            let q = ease_move((t - 1.3) / 0.55)
-            let pts: Vec<ui.canvas.Pt> = []
-            let edge = b
-            if r.mark == "circle" {
-                edge = ui.Rect.new(b.x - bw * 0.12 - 10.0, b.y - bh * 0.05 - 10.0, bw * 1.24 + 20.0, bh * 1.1 + 20.0)
-                for i in 0..41 {
-                    let f = i.to_f32() / 40.0
-                    let turn = -2.0 + f * 6.75
-                    let loose = 1.0 + 0.05 * f + 0.008 * jitter(seed, i)
-                    pts.push(at(edge.x + edge.w / 2.0 * (1.0 + loose * std.f32.cos(turn)), edge.y + edge.h / 2.0 * (1.0 + loose * std.f32.sin(turn))))
+            // A layer is as big as the picture, so turning it would bare the corners.
+            let lean = bloodshot.gpu.LayerTransform { opacity: k.presence(t0) * ui.clamp01(come * 1.5), rotate_deg: shot.lean, anchor_x: k.w / 2.0, anchor_y: k.h / 2.0, sx: 1.0 + 0.033 * shot.lean.abs(), sy: 1.0 + 0.033 * shot.lean.abs() }
+            stage.layer_begin(v, lean)
+            k.drag(mut stage, shot, shot.x, shot.y)
+            stage.image(1u32, photo, 1.0)
+            for i in 0..r.details.len() {
+                let d = r.details[i]
+                let since = t - d.at - JUMP * 0.9
+                // All but the detail falls into shadow while the camera is on it.
+                let until = if i + 1 < r.details.len() { r.details[i + 1].at } else { r.back }
+                let shade = if k.push == 0.0 { 0.0 } else { 0.5 * ease_move((t - d.at - 0.25) / 0.45) * (1.0 - ease_move((t - until) / 0.3)) }
+                if shade > 0.01 {
+                    stage.layer_begin(v, lean)
+                    dusk(mut stage, k.photo(shot, d.box), photo, shade)
                 }
-            } else if r.mark == "box" {
-                edge = ui.Rect.new(b.x - 8.0, b.y - 8.0, bw + 16.0, bh + 16.0)
-                let c = [at(edge.x, edge.y - 3.0), at(edge.x + edge.w, edge.y), at(edge.x + edge.w - 2.0, edge.y + edge.h), at(edge.x + 1.0, edge.y + edge.h + 2.0), at(edge.x - 1.0, edge.y - 7.0)]
-                for i in 0..4 { for j in 0..8 {
-                    let f = j.to_f32() / 7.0
-                    pts.push(at(mix(c[i].x, c[i + 1].x, f) + 1.1 * jitter(seed, i * 8 + j), mix(c[i].y, c[i + 1].y, f) + 1.1 * jitter(seed + 5u32, i * 8 + j)))
-                } }
-            } else if r.mark == "underline" {
-                for i in 0..13 { pts.push(at(b.x - 4.0 + (bw + 8.0) * i.to_f32() / 12.0, b.y + bh + 5.0 + 1.6 * jitter(seed, i))) }
-                edge = ui.Rect.new(b.x, b.y, bw, bh + 10.0)
-            } else {
-                // The arrow comes in from the side with more room.
-                let side: f32 = if gx > k.w / 2.0 { -1.0 } else { 1.0 }
-                let tip = at(gx + side * (bw / 2.0 + 8.0), gy)
-                let tail = at(tip.x + side * 110.0, tip.y + 74.0)
-                for i in 0..15 {
-                    let f = i.to_f32() / 14.0
-                    pts.push(at(mix(tail.x, tip.x, f), mix(tail.y, tip.y, f * (2.0 - f)) + 0.9 * jitter(seed, i)))
-                }
-                edge = ui.Rect.new(tail.x - 10.0, b.y, 20.0, tail.y - b.y)
-                let hq = ease_move((t - 1.8) / 0.2)
-                pen(mut stage, [at(tip.x + side * 20.0, tip.y - 15.0), at(tip.x + side * 9.0, tip.y - 6.0), tip, at(tip.x + side * 12.0, tip.y + 9.0), at(tip.x + side * 22.0, tip.y + 19.0)], hq, 5.5, r.pen, seed)
+                if since <= 0.0 { continue }
+                stage.layer_begin(v, lean)
+                k.drag(mut stage, shot, shot.x, shot.y)
+                r.scribble(mut stage, d, i.to_u32() * 13u32 + 3u32, since / INK, k.photo(shot, d.box), std.f32.min(7.0, 3.4 * std.f32.sqrt(shot.zoom)))
             }
-            pen(mut stage, pts, q, 5.5, r.pen, seed)
-            if r.label.count() > 0 && t > 1.85 {
-                let lw = r.label.w + 28.0
-                let lh = r.label.h() + 14.0
-                let lx = std.f32.max(20.0, std.f32.min(k.w - lw - 20.0, edge.x + edge.w / 2.0 - lw / 2.0))
-                // Below the mark, else above, else beside it, so the mark stays in view.
-                let low = edge.y + edge.h + 16.0
-                let high = edge.y - lh - 16.0
-                let bottom = if k.tall { 760.0 } else { k.h - 16.0 }
-                let ly = if low + lh <= bottom { low } else if high >= 16.0 { high } else { std.f32.max(16.0, std.f32.min(bottom - lh, edge.y + 8.0)) }
-                if low + lh > bottom && high < 16.0 {
-                    let left = edge.x - lw - 18.0
-                    let right = edge.x + edge.w + 18.0
-                    lx = if left >= 16.0 { left } else if right + lw <= k.w - 16.0 { right } else { lx }
-                }
-                let pop = if k.stepped { 1.0 } else { arrive(t, 1.85, 0.35) }
-                k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform { sx: 0.9 + 0.1 * pop, sy: 0.9 + 0.1 * pop, anchor_x: lx + lw / 2.0, anchor_y: ly + lh / 2.0, opacity: ui.clamp01(pop * 2.0) })
-                swipe(mut stage, ui.Rect.new(lx, ly, lw, lh), 1.0, if k.paper { 1.5 } else { 0.0 }, r.pen, seed)
-                // The layer moves, not the text on it, which would shimmer.
-                k.pose(mut stage, v, t0, bloodshot.gpu.LayerTransform { tx: lx - 20.0, ty: ly - 20.0, opacity: ui.clamp01(pop * 2.0) })
-                r.label.draw(mut v, mut stage, "label", Setting { x: 34.0, y: 27.0, align: 0.5, ink: on_color(r.pen), mark: on_color(r.pen), t: 99.0 })
+            let taken: Vec<ui.Rect> = []
+            for back in 0..r.details.len() {
+                let i = r.details.len() - 1 - back
+                let d = r.details[i]
+                let up = arrive(t, d.at + JUMP * 0.9 + INK, NOTE)
+                if up <= 0.0 { continue }
+                // Notes shrink as the camera leaves, but less than the photo does.
+                let size = mix(1.0, if k.tall { 0.52 } else { 0.56 }, away)
+                let spot = r.place(d, k.photo(shot, d.box), size)
+                let clash = false
+                for b in taken { if spot.x < b.right() + 6.0 && b.x < spot.right() + 6.0 && spot.y < b.bottom() + 6.0 && b.y < spot.bottom() + 6.0 { clash = true } }
+                let own = t >= d.at && (i + 1 == r.details.len() || t < r.details[i + 1].at + 0.12)
+                // With no room for all of them at the end, the last keeps its place, as it matters most.
+                let show = if clash && away > 0.0 { 1.0 - ui.clamp01(away * 3.0) } else if !own && away <= 0.0 { 0.0 } else { 1.0 }
+                if show <= 0.0 || spot.right() < 0.0 || spot.x > k.w || spot.bottom() < 0.0 || spot.y > k.h { continue }
+                taken.push(spot)
+                let tip = (if i % 2 == 0 { -2.4 } else { 1.8 }) + (1.0 - up) * (if r.right(d) { 9.0 } else { -9.0 })
+                let grow = size * (1.0 + 0.35 * (1.0 - up))
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: k.presence(t0) * show * ui.clamp01(up * 2.5), sx: grow, sy: grow, rotate_deg: tip, tx: spot.x + spot.w / 2.0 - k.w / 2.0, ty: spot.y + spot.h / 2.0 - k.h / 2.0, anchor_x: k.w / 2.0, anchor_y: k.h / 2.0 })
+                let pw = spot.w / size
+                let ph = spot.h / size
+                let paper = ui.Rect.new((k.w - pw) / 2.0, (k.h - ph) / 2.0, pw, ph)
+                swipe(mut stage, ui.Rect.new(paper.x + 3.0, paper.y + 5.0, pw, ph), 1.0, 2.0, fade(rgb(0x000000u32), 0.35), i.to_u32() * 7u32 + 5u32)
+                swipe(mut stage, paper, 1.0, 2.0, k.raw, i.to_u32() * 7u32 + 5u32)
+                d.note.draw(mut v, mut stage, "note$i", Setting { x: (k.w - d.note.w) / 2.0, y: paper.y + 7.0, align: 0.5, ink: on_color(k.raw), mark: on_color(k.raw), t: 99.0 })
             }
         }
+    }
+}
+
+/// `b`, on the photo, in the picture.
+priv fn Look.photo(k: Look, s: Shot, b: ui.Rect) -> ui.Rect {
+    let p = k.seen(s, b.x, b.y)
+    ui.Rect.new(p.x, p.y, b.w * s.zoom, b.h * s.zoom)
+}
+
+/// Where a note stands: beside its mark, or under it on a phone, and always inside the frame.
+priv fn Annotate.place(r: Annotate, d: Detail, b: ui.Rect, size: f32) -> ui.Rect {
+    let k = r.k
+    let w = (d.note.w + 34.0) * size
+    let h = (d.note.h() + 16.0) * size
+    let far = (if d.mark == "arrow" { 120.0 } else { 34.0 }) * size + (if d.mark == "circle" { b.w * 0.14 } else { 0.0 })
+    let low = d.mark == "arrow"
+    let x = if k.tall || k.square { b.x + b.w / 2.0 - w / 2.0 } else if r.right(d) { b.right() + far } else { b.x - far - w }
+    let y = if k.tall || k.square { b.bottom() + far } else { b.y + b.h / 2.0 - h / 2.0 + (if low { 74.0 * size } else { 0.0 }) }
+    let edge: f32 = 22.0
+    let top: f32 = if k.tall { 110.0 } else { edge }
+    let bottom: f32 = if k.tall { 800.0 } else { k.h - edge }
+    if (k.tall || k.square) && y + h > bottom { y = b.y - far - h }
+    ui.Rect.new(std.f32.max(edge, std.f32.min(k.w - edge - w, x)), std.f32.max(top, std.f32.min(bottom - h, y)), w, h)
+}
+
+/// Shadow over the photo, with a soft hole around `b`.
+priv fn dusk(mut stage: bloodshot.Stage, b: ui.Rect, photo: ui.Rect, shade: f32) {
+    let cx = b.x + b.w / 2.0
+    let cy = b.y + b.h / 2.0
+    let ex = std.f32.max(b.w, b.h * 0.6) * 0.75 + 24.0
+    let ey = std.f32.max(b.h, b.w * 0.6) * 0.75 + 24.0
+    let none = fade(rgb(0x000000u32), 0.0)
+    let full = fade(rgb(0x000000u32), shade)
+    for i in 0..48 {
+        let a0 = 6.2831853 * i.to_f32() / 48.0
+        let a1 = 6.2831853 * (i + 1).to_f32() / 48.0
+        for band in 0..2 {
+            let r0: f32 = if band == 0 { 1.0 } else { 2.0 }
+            let r1: f32 = if band == 0 { 2.0 } else { 80.0 }
+            stage.fill_quad_gradient([
+                kept(photo, cx + ex * r0 * std.f32.cos(a0), cy + ey * r0 * std.f32.sin(a0)), kept(photo, cx + ex * r1 * std.f32.cos(a0), cy + ey * r1 * std.f32.sin(a0))
+                kept(photo, cx + ex * r1 * std.f32.cos(a1), cy + ey * r1 * std.f32.sin(a1)), kept(photo, cx + ex * r0 * std.f32.cos(a1), cy + ey * r0 * std.f32.sin(a1))
+            ], [if band == 0 { none } else { full }, full, full, if band == 0 { none } else { full }])
+        }
+    }
+}
+priv fn kept(b: ui.Rect, x: f32, y: f32) -> ui.canvas.Pt { spot(std.f32.max(b.x, std.f32.min(b.right(), x)), std.f32.max(b.y, std.f32.min(b.bottom(), y))) }
+
+/// The mark around `b`, drawn `u` of the way, with a dark edge so it shows on a light photo too.
+priv fn Annotate.scribble(r: Annotate, mut stage: bloodshot.Stage, d: Detail, seed: u32, u: f32, b: ui.Rect, width: f32) {
+    let strokes: Vec<Vec<ui.canvas.Pt>> = []
+    let pts: Vec<ui.canvas.Pt> = []
+    if d.mark == "circle" {
+        // Once round and a little over, never quite meeting, as a hand does it.
+        for i in 0..45 {
+            let f = i.to_f32() / 44.0
+            let turn = -2.2 + f * 7.1
+            let loose = 1.0 + 0.09 * f
+            pts.push(spot(b.x + b.w / 2.0 + (b.w * 0.62 + 6.0) * loose * std.f32.cos(turn), b.y + b.h / 2.0 + (b.h * 0.6 + 6.0) * loose * std.f32.sin(turn)))
+        }
+    } else if d.mark == "box" {
+        let c = [spot(b.x - 7.0, b.y - 9.0), spot(b.right() + 9.0, b.y - 6.0), spot(b.right() + 6.0, b.bottom() + 8.0), spot(b.x - 9.0, b.bottom() + 6.0), spot(b.x - 5.0, b.y - 15.0)]
+        for i in 0..4 { for j in 0..9 { let f = j.to_f32() / 8.0; pts.push(spot(mix(c[i].x, c[i + 1].x, f) + 1.2 * jitter(seed, i * 9 + j), mix(c[i].y, c[i + 1].y, f) + 1.2 * jitter(seed + 5u32, i * 9 + j))) } }
+    } else if d.mark == "underline" {
+        for i in 0..13 { pts.push(spot(b.x - 4.0 + (b.w + 8.0) * i.to_f32() / 12.0, b.bottom() + 6.0 + 1.8 * jitter(seed, i))) }
+        for i in 0..11 { pts.push(spot(b.right() - 2.0 - b.w * 0.8 * i.to_f32() / 10.0, b.bottom() + 15.0 + 1.8 * jitter(seed + 3u32, i))) }
+    } else {
+        let side: f32 = if r.right(d) { 1.0 } else { -1.0 }
+        let upright = r.k.tall || r.k.square
+        let k = width / 5.9
+        let tip = if upright { spot(b.x + b.w / 2.0, b.bottom() + 8.0) } else { spot(b.x + b.w / 2.0 + side * (b.w / 2.0 + 9.0), b.y + b.h / 2.0) }
+        let tail = if upright { spot(tip.x + 30.0 * k, tip.y + 112.0 * k) } else { spot(tip.x + side * 118.0 * k, tip.y + 62.0 * k) }
+        for i in 0..19 {
+            let f = i.to_f32() / 18.0
+            pts.push(if upright { spot(mix(tail.x, tip.x, f * (2.0 - f)), mix(tail.y, tip.y, f)) } else { spot(mix(tail.x, tip.x, f), mix(tail.y, tip.y, f * (2.0 - f))) })
+        }
+        strokes.push(if upright { [spot(tip.x - 17.0 * k, tip.y + 20.0 * k), tip, spot(tip.x + 19.0 * k, tip.y + 19.0 * k)] } else { [spot(tip.x + side * 20.0 * k, tip.y - 17.0 * k), tip, spot(tip.x + side * 21.0 * k, tip.y + 17.0 * k)] })
+    }
+    let line = ease_move(u / (if strokes.is_empty() { 1.0 } else { 0.7 }))
+    for pass in 0..2 {
+        let ink = if pass == 0 { fade(rgb(0x000000u32), 0.4) } else { r.k.raw }
+        let wide = if pass == 0 { width + 3.0 } else { width }
+        pen(mut stage, pts, line, wide, ink, seed)
+        for s in strokes { pen(mut stage, s, ease_move((u - 0.65) / 0.35), wide, ink, seed + 1u32) }
     }
 }

@@ -1,0 +1,146 @@
+/// Joins finished shots into one film. Not a preset: src/reel.ts renders each shot, then hands the files over here.
+/// Every join is a camera move, blurred by how far it goes, and both shots keep playing through it.
+namespace bloodshot.firemotion
+
+pub struct ReelSet { w: f32, h: f32, fps: u32, clips: Vec<str>, joins: Vec<str>, sound: str }
+
+pub fn reel_bind(mut p: bloodshot.FilmParams) -> ReelSet fails { bloodshot.Error } {
+    let format = pick(mut p, "format", "landscape", ["landscape", "vertical", "square"], "The shape every shot was made in")?
+    let fps = pick(mut p, "fps", "30", ["24", "30", "60"], "Frames a second")?
+    let clips = words(mut p, "clips", "", 16384, "One file a line")?
+    let joins = words(mut p, "joins", "", 1024, "How each shot after the first comes in, one a line")?
+    let sound = words(mut p, "sound", "", 2048, "A WAV file to play under it")?
+    ReelSet {
+        w: if format == "landscape" { 960.0 } else { 540.0 }, h: if format == "vertical" { 960.0 } else { 540.0 }
+        fps: if fps == "24" { 24u32 } else if fps == "60" { 60u32 } else { 30u32 }
+        clips: listed(clips), joins: listed(joins), sound
+    }
+}
+priv fn listed(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") { if line.trim() != "" { out.push(line.trim()) } }
+    out
+}
+
+struct Take { plate: bloodshot.VideoPlate, at: f32, long: f32, join: str, over: f32 }
+pub struct Reel { priv w: f32, priv h: f32, priv fps: f32, priv takes: Vec<Take> }
+
+/// Seconds both shots are on screen.
+priv fn overlap(join: str) -> f32 {
+    if join == "cut" { 0.0 } else if join == "paper" { 0.7 } else if join == "zoom" { 0.5 } else { 0.56 }
+}
+
+/// Opens the shots one inside the other, so each stays open until the film is written and is then closed.
+pub fn reel_run(s: ReelSet, move o: bloodshot.FilmCli) -> u8 needs { bloodshot.Host, bloodshot.TextHost, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, ui.WindowHost } fails { bloodshot.Error } {
+    if s.clips.is_empty() { fail bad("there are no shots to join") }
+    reel_open(s, [], move o)?
+}
+priv fn reel_open(s: ReelSet, move takes: Vec<Take>, move o: bloodshot.FilmCli) -> u8 needs { bloodshot.Host, bloodshot.TextHost, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, ui.WindowHost } fails { bloodshot.Error } {
+    let i = takes.len()
+    if i == s.clips.len() { return bloodshot.run_scene_cli(reel_film(s, move takes)?, move o) }
+    let source = bloodshot.VideoSource.open(s.clips[i])?
+    defer source.close()
+    let long = bloodshot.secs(source.info.duration_ns)
+    let join = if i == 0 || i > s.joins.len() { "cut" } else { s.joins[i - 1].clone() }
+    let over = overlap(join)
+    let at = if i == 0 { 0.0 } else { takes[i - 1].at + takes[i - 1].long - over }
+    takes.push(Take { plate: source.plate(), at, long, join, over })
+    reel_open(s, move takes, move o)?
+}
+
+priv fn reel_film(s: ReelSet, move takes: Vec<Take>) -> bloodshot.Scene<Reel> needs { std.sys.Stdio } fails { bloodshot.Error } {
+    let last = takes[takes.len() - 1]
+    let ns = bloodshot.ms(((last.at + last.long) * 1000.0 + 0.5).to_u64())
+    for take in takes { cue(take.at, "shot ${take.join}") }
+    cue(last.at + last.long, "end")
+    let cuts: Vec<u64> = []
+    for i in 1..takes.len() { if takes[i].join == "cut" { cuts.push(bloodshot.ms((takes[i].at * 1000.0 + 0.5).to_u64())) } }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Film")
+    seq.seek(ns)
+    bloodshot.Scene<Reel> {
+        title: "Reel", duration_ns: ns, rig: Reel { w: s.w, h: s.h, fps: s.fps.to_f32(), takes: move takes }, cuts
+        spec: bloodshot.CanvasSpec {
+            width_px: bloodshot.EvenPx((s.w * 2.0).to_u32()), height_px: bloodshot.EvenPx((s.h * 2.0).to_u32())
+            fps: bloodshot.Fps(s.fps), shutter_samples: bloodshot.SubSamples(1u8), shutter_deg: 0u16, ..bloodshot.CanvasSpec.hd1080p60()
+        }
+        tl: seq.compile_timeline()?, audio: if s.sound == "" { [] } else { [bloodshot.AudioClip.single(s.sound)] }
+    }
+}
+
+/// Off slowly, across fast, a soft stop.
+priv fn sweep_to(u: f32) -> f32 { bloodshot.ease_at(bloodshot.Ease.Bezier { x1: 0.62, y1: 0.0, x2: 0.16, y2: 1.0 }, ui.clamp01(u)) }
+
+priv fn Reel.show(r: Reel, mut stage: bloodshot.Stage, i: u64, t: f32, x: f32, y: f32) {
+    let take = r.takes[i]
+    // The middle of the frame's time, so a rounded start never repeats or skips a picture.
+    let local = std.f32.max(0.0, t - take.at) + 0.5 / r.fps
+    stage.video(take.plate, (local.to_f64() * 1000000000.0).to_u64(), ui.Rect.new(x, y, r.w, r.h), 1.0)
+}
+priv fn dragged(mut stage: bloodshot.Stage, dx: f32, dy: f32) {
+    // Half a frame of travel, in output pixels.
+    let b = bloodshot.gpu.DirectionalBlur.from_velocity(dx * 2.0, dy * 2.0, 0.5)
+    if b.length_px > 0.0 { stage.layer_effect(bloodshot.gpu.LayerEffect.directional_blur(bloodshot.gpu.DirectionalBlur { edge: bloodshot.gpu.BlurEdge.Clamp, ..b })) }
+}
+
+impl bloodshot.Painter for Reel {
+    fn draw(r: Reel, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        let t = sample.frame.to_f32() / r.fps
+        let i: u64 = 0
+        for j in 1..r.takes.len() { if t >= r.takes[j].at - 0.001 { i = j } }
+        let take = r.takes[i]
+        v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            if i == 0 || take.over == 0.0 || t >= take.at + take.over {
+                r.show(mut stage, i, t, 0.0, 0.0)
+            } else {
+                let u = (t - take.at) / take.over
+                let step = 1.0 / r.fps / take.over
+                let e = sweep_to(u)
+                let speed = sweep_to(u + step / 2.0) - sweep_to(u - step / 2.0)
+                let mid = spot(r.w / 2.0, r.h / 2.0)
+                if take.join == "rise" {
+                    stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+                    r.show(mut stage, i - 1, t, 0.0, 0.0 - e * r.h)
+                    r.show(mut stage, i, t, 0.0, (1.0 - e) * r.h)
+                    dragged(mut stage, 0.0, 0.0 - speed * r.h)
+                } else if take.join == "zoom" {
+                    // Into the old shot until it gives way; the new one lands from close up, so its edges never show.
+                    let old = u < 0.5
+                    let z = if old { 1.0 + 1.1 * (u * 2.0) * (u * 2.0) * (u * 2.0) } else { 1.0 + 0.6 * (2.0 - u * 2.0) * (2.0 - u * 2.0) * (2.0 - u * 2.0) }
+                    let soft = if old { 15.0 * (u * 2.0) * (u * 2.0) * (u * 2.0) } else { 15.0 * (2.0 - u * 2.0) * (2.0 - u * 2.0) * (2.0 - u * 2.0) }
+                    stage.layer_begin(v, bloodshot.gpu.LayerTransform { sx: z, sy: z, anchor_x: mid.x, anchor_y: mid.y, blur_px: soft })
+                    r.show(mut stage, if old { i - 1 } else { i }, t, 0.0, 0.0)
+                } else if take.join == "paper" {
+                    // The new shot is a sheet with a torn edge, pulled across the old one.
+                    let x = (1.0 - e) * (r.w + 40.0)
+                    stage.layer_begin(v, bloodshot.gpu.LayerTransform { tx: 0.0 - 0.18 * e * r.w, sx: 1.0, sy: 1.0 })
+                    r.show(mut stage, i - 1, t, 0.0, 0.0)
+                    stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+                    r.torn(mut stage, x, 16.0, i.to_u32(), rgb(0xFBF8F0u32))
+                    stage.layer_effect(bloodshot.gpu.LayerEffect.drop_shadow(bloodshot.gpu.DropShadow { radius_px: 46.0, dx_px: -16.0, dy_px: 0.0, tint: ui.Color { a: 0.5, ..rgb(0x0A0806u32) } }))
+                    dragged(mut stage, 0.0 - speed * r.w * 0.5, 0.0)
+                    stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+                    r.show(mut stage, i, t, x, 0.0)
+                    dragged(mut stage, 0.0 - speed * r.w * 0.7, 0.0)
+                } else {
+                    stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+                    r.show(mut stage, i - 1, t, 0.0 - e * r.w, 0.0)
+                    r.show(mut stage, i, t, (1.0 - e) * r.w, 0.0)
+                    dragged(mut stage, 0.0 - speed * r.w, 0.0)
+                }
+            }
+        }
+    }
+}
+
+/// The white core of a tear down the left side of a sheet that starts at `x`.
+priv fn Reel.torn(r: Reel, mut stage: bloodshot.Stage, x: f32, wide: f32, seed: u32, ink: ui.Color) {
+    let n: u64 = 64
+    for i in 0..n {
+        let y0 = r.h * i.to_f32() / n.to_f32() - 1.0
+        let y1 = r.h * (i + 1).to_f32() / n.to_f32() + 1.0
+        let a = x - wide * (0.55 + 0.25 * jitter(seed, i / 5) + 0.16 * jitter(seed + 7u32, i))
+        let b = x - wide * (0.55 + 0.25 * jitter(seed, (i + 1) / 5) + 0.16 * jitter(seed + 7u32, i + 1))
+        stage.fill_polygon([spot(a, y0), spot(r.w + 60.0, y0), spot(r.w + 60.0, y1), spot(b, y1)], ink, 1.0)
+    }
+}

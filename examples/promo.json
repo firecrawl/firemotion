@@ -1,0 +1,11 @@
+{
+  "shots": [
+    { "preset": "drop", "settings": { "text": "The launch video is *late*", "object": "clock", "seconds": 3.4 } },
+    { "preset": "fold-type", "join": "whip", "settings": { "text": "Just tell / your agent / it makes / the video / *in seconds*", "seconds": 4.6 } },
+    { "preset": "cut-type", "join": "rise", "settings": { "text": "One shot / like this / takes / two seconds", "seconds": 3.8 } },
+    { "preset": "collage", "join": "paper", "settings": { "image": "assets/collage/portrait.jpg", "x": 50, "y": 39, "title": "Twelve", "text": "styles to\nchoose from", "next": "No two are\n*the same*", "cutout": "assets/collage/object.jpg", "seconds": 7 } },
+    { "preset": "highlight", "join": "zoom", "settings": { "text": "No timeline. No code. *Your agent changes the settings, looks at the result and tries again* until it is right.", "source": "How it works", "seconds": 5 } },
+    { "preset": "pixel-word", "join": "cut", "settings": { "word": "FIRE", "shape": "rocket", "seconds": 4.5 } },
+    { "preset": "fold-type", "join": "zoom", "settings": { "text": "Free and / open source / *firemotion.dev*", "seconds": 4.2 } }
+  ]
+}

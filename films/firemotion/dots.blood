@@ -1,0 +1,503 @@
+/// One dot and a typewriter. The dot sits in the middle of the first line, breaks into a grid, drops in a heap, leaps up as
+/// a web of links and then swallows the page; the last line stands in a sky of discs. Studied: "Introducing Index by
+/// Parallel" by Please Call Me Champ.
+namespace bloodshot.firemotion
+
+pub struct DotsSet { look: Look, text: str }
+
+pub fn dots_bind(mut p: bloodshot.FilmParams) -> DotsSet fails { bloodshot.Error } {
+    DotsSet {
+        look: bind_look(mut p, Defaults { seconds: 10.0, world: DOTS })?
+        text: words(mut p, "text", "It starts with one page / then every *link* on it / then every page they reach / until you have *the whole web*", 280, "Two to four short lines split by /, up to 60 letters each. They build: one thing, more of it, how it connects, all of it. *Asterisks* colour a word or two")?
+    }
+}
+
+const SPLIT: u8 = 0u8
+const GRID: u8 = 1u8
+const WEB: u8 = 2u8
+const SKY: u8 = 3u8
+
+/// A run of letters in one colour. `first` is how many letters are typed before it.
+struct Bit { text: str, x: f32, y: f32, first: u64, count: u64, lit: bool }
+struct Beat { kind: u8, at: f32, types: f32, done: f32, chars: u64, bits: Vec<Bit>, gaps: Vec<ui.Rect> }
+@derive(Copy)
+struct Node { at: ui.canvas.Pt, r: f32, tie: bool, when: f32, hot: bool }
+@derive(Copy)
+struct Star { x: f32, y: f32, z: f32, r: f32, tone: u8 }
+pub struct Dots { priv k: Look, priv size: f32, priv beats: Vec<Beat>, priv home: Vec<ui.canvas.Pt>, priv wake: Vec<u64>, priv heap: Vec<Vec<ui.canvas.Pt>>, priv falls: f32, priv nodes: Vec<Node>, priv stars: Vec<Star>, priv eats: f32, priv end: f32 }
+
+priv const RATE: f32 = 27.0
+priv const BEAD: f32 = 8.5
+priv const HERO: f32 = 17.0
+priv const EM: f32 = 0.6
+priv const LINE: f32 = 1.45
+priv const BITE: f32 = 0.42
+/// How long the dots fall and lie in a heap.
+priv const HEAPS: f32 = 1.15
+priv const WIPE: f32 = 110.0
+
+/// The story takes as long as it takes to read, so it is only hurried when the film is too short for it.
+pub fn hurry(k: Look, end: f32) -> f32 { std.f32.max(1.0, end / (k.dur - std.f32.min(1.0, k.dur * 0.2))) }
+pub fn letters_in(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len { if (s.byte(i) & 192u8) != 128u8 { n += 1 } }
+    n
+}
+/// The first `n` letters of `s`.
+priv fn head_of(s: str, n: u64) -> str {
+    let seen: u64 = 0
+    for i in 0..s.len {
+        if (s.byte(i) & 192u8) != 128u8 { if seen == n { return s[0..i].clone() }; seen += 1 }
+    }
+    s.clone()
+}
+priv fn marked(phrase: str) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = []
+    let lit = false
+    for raw in phrase.split(" ") {
+        if raw.len == 0 { continue }
+        let opens = raw.starts_with("*")
+        if opens { lit = true }
+        let word = raw.replace("*", "")
+        if word.len > 0 { out.push((word, lit)) }
+        if raw.ends_with("*") || (raw.contains("*") && !opens) { lit = false }
+    }
+    out
+}
+priv fn long_of(all: Vec<(str, bool)>, from: u64, to: u64) -> u64 {
+    let n: u64 = 0
+    for i in from..to { if i > from { n += 1 }; n += letters_in(all[i].0) }
+    n
+}
+/// Where each line ends, at most `most` letters to a line and the lines about as long as each other.
+priv fn lines_within(all: Vec<(str, bool)>, from: u64, to: u64, most: u64) -> Vec<u64> {
+    let best: Vec<u64> = []
+    let room = most
+    while room > 0 {
+        let ends: Vec<u64> = []
+        let a = from
+        let fits = true
+        for i in from..to {
+            if long_of(all, i, i + 1) > room { fits = false }
+            if i > a && long_of(all, a, i + 1) > room { ends.push(i); a = i }
+        }
+        ends.push(to)
+        if !fits || (best.len() > 0 && ends.len() > best.len()) { break }
+        best = ends
+        room -= 1
+    }
+    best
+}
+
+/// Sets words `from` to `to` in lines about `cx`, the first at `y`. `align` is 0 from `cx` on, 0.5 about it, 1 up to it.
+priv fn set_lines(all: Vec<(str, bool)>, from: u64, ends: Vec<u64>, cx: f32, y: f32, align: f32, size: f32, mut b: Beat) {
+    let a = from
+    let em = size * EM
+    for n in 0..ends.len() {
+        let wide = long_of(all, a, ends[n]).to_f32() * em
+        let x = cx - wide * align
+        let top = y + n.to_f32() * size * LINE
+        b.gaps.push(ui.Rect.new(x, top, wide, size * LINE))
+        for i in a..ends[n] {
+            let (word, lit) = all[i]
+            let count = letters_in(word)
+            b.bits.push(Bit { text: word.clone(), x, y: top, first: b.chars, count, lit })
+            x += (count + 1).to_f32() * em
+            b.chars += count + 1
+        }
+        a = ends[n]
+    }
+}
+
+pub fn dots_film(s: DotsSet) -> bloodshot.Scene<Dots> needs { std.sys.Env, std.sys.Stdio, bloodshot.TextHost } fails { bloodshot.Error } {
+    load_fonts()?
+    let k = s.look
+    let found: Vec<Vec<(str, bool)>> = []
+    for phrase in s.text.split("/") { let l = marked(phrase.trim()); if !l.is_empty() { found.push(l) } }
+    if found.len() < 2 { fail bad("text needs at least two lines split by /: what it starts with, and what it becomes") }
+    if found.len() > 4 { fail bad("text has ${found.len()} lines; up to 4 can be followed. Make two videos") }
+    let small: f32 = if k.tall { 36.0 } else if k.square { 31.0 } else { 34.0 }
+    // A few letters would be lost on a phone, so short lines are set larger.
+    let longest: u64 = 1
+    for l in found { longest = std.num.max<u64>(longest, long_of(l, 0, l.len())) }
+    let size = std.num.max<f32>(small, std.num.min<f32>(84.0, k.w * 0.5 / (longest.to_f32() * EM)))
+    let most = ((k.w - 72.0) / (size * EM)).to_u64()
+    let cx = k.w / 2.0
+    let cy = if k.tall { 440.0 } else { k.h / 2.0 }
+    let beats: Vec<Beat> = []
+    let at: f32 = 0.0
+    for i in 0..found.len() {
+        let all = found[i]
+        let long = long_of(all, 0, all.len())
+        if long > 60 { fail bad("text: line ${i + 1} has $long letters; 60 is the most that can be read in time. Shorten it") }
+        for w in all { if letters_in(w.0) > most { fail bad("text: \"${w.0}\" is too long for a line; use words of up to $most letters") } }
+        let kind = if i == 0 { SPLIT } else if i == found.len() - 1 { SKY } else if i == 1 { GRID } else { WEB }
+        let wait: f32 = if kind == SPLIT { 0.5 } else if kind == GRID { 0.34 } else if kind == WEB { 0.55 } else { BITE + 0.5 }
+        let b = Beat { kind, at, types: at + wait, done: 0.0, chars: 0, bits: [], gaps: [] }
+        if kind == SPLIT || kind == WEB {
+            // Half of the line on either side of the dot, or above and below it.
+            let half: u64 = 1
+            while half < all.len() && long_of(all, 0, half + 1) * 2 <= long + 3 { half += 1 }
+            let gap: f32 = if kind == WEB { 54.0 } else { 36.0 }
+            let side = ((cx - gap - 40.0) / (size * EM)).to_u64()
+            if all.len() == 1 || (!k.tall && !k.square && long_of(all, 0, half) <= side && long_of(all, half, all.len()) <= side) {
+                set_lines(all, 0, [half], cx - gap, cy - size * LINE / 2.0, 1.0, size, mut b)
+                if half < all.len() { set_lines(all, half, [all.len()], cx + gap, cy - size * LINE / 2.0, 0.0, size, mut b) }
+            } else {
+                let up = lines_within(all, 0, half, most)
+                // The web needs the sky above it clear, so its whole line goes underneath.
+                if kind == WEB { set_lines(all, 0, lines_within(all, 0, all.len(), if k.w > k.h { 30 } else { 18 }), cx, cy + gap, 0.5, size, mut b) }
+                else {
+                    set_lines(all, 0, up, cx, cy - gap - up.len().to_f32() * size * LINE, 0.5, size, mut b)
+                    set_lines(all, half, lines_within(all, half, all.len(), most), cx, cy + gap, 0.5, size, mut b)
+                }
+            }
+        } else {
+            let ends = lines_within(all, 0, all.len(), std.num.min<u64>(most, if k.tall { 18 } else { 30 }))
+            set_lines(all, 0, ends, cx, cy - ends.len().to_f32() * size * LINE / 2.0, 0.5, size, mut b)
+        }
+        b.done = b.types + b.chars.to_f32() / RATE
+        at = b.done + (if kind == SPLIT { 0.55 } else if kind == GRID { 0.45 + HEAPS } else { 0.7 })
+        beats.push(b)
+    }
+    let last = beats[beats.len() - 1]
+    let eats = last.at
+    let end = last.done + 1.0
+
+    // The grid, with room left for its line.
+    let home: Vec<ui.canvas.Pt> = []
+    let falls: f32 = 1000.0
+    let heap: Vec<Vec<ui.canvas.Pt>> = []
+    let nodes: Vec<Node> = []
+    let wake: Vec<u64> = []
+    for b in beats {
+        if b.kind == GRID {
+            let step: f32 = 60.0
+            let over = (k.w / step / 2.0 - 0.3).to_u64()
+            let down = (k.h / step / 2.0 - 0.3).to_u64()
+            for j in 0..down * 2 { for i in 0..over * 2 {
+                let p = spot(cx + (i.to_f32() - over.to_f32() + 0.5) * step, k.h / 2.0 + (j.to_f32() - down.to_f32() + 0.5) * step)
+                if !near_text(b, p, 20.0) { home.push(p) }
+            } }
+            // Each letter typed turns one dot on.
+            for _i in 0..home.len() { wake.push(100000) }
+            for c in 0..b.chars { wake[((jitter(5u32, c) * 0.5 + 0.5) * (home.len() - 1).to_f32()).to_u64()] = c }
+            falls = beats[2].at - HEAPS
+            heap = drop_all(home, k)
+        }
+        if b.kind == WEB { nodes = web_about(b, home.len(), k, spot(cx, cy)) }
+    }
+    let stars: Vec<Star> = []
+    for i in 0..920u64 {
+        let pick = jitter(40u32, i)
+        let round = 3.14159265 * jitter(41u32, i)
+        let out = 0.72 * std.f32.sqrt(jitter(42u32, i) * 0.5 + 0.5)
+        stars.push(Star { x: k.w * out * std.f32.cos(round), y: k.h * out * std.f32.sin(round), z: jitter(43u32, i) * 0.5 + 0.5, r: 1.7 + 2.6 * (jitter(44u32, i) * 0.5 + 0.5), tone: if pick < 0.0 - 0.2 { 0u8 } else if pick < 0.4 { 1u8 } else { 2u8 } })
+    }
+    let pace = hurry(k, end)
+    if pace > 1.5 { fail bad("text is too long to read in ${k.dur} seconds; shorten it or set seconds to ${std.f32.ceil(end + 1.0).to_u64()}") }
+    cue(0.0, "single soft wooden tok, then quiet")
+    for b in beats { cue(b.types / pace, "quick soft mechanical typewriter keys for ${(b.done - b.types) / pace} seconds") }
+    for b in beats {
+        if b.kind == GRID { cue(b.at / pace, "a burst of small wooden beads snapping into rows") }
+        if b.kind == WEB { cue(b.at / pace, "a handful of beads thrown up with a light whoosh, then thin strings plucked") }
+    }
+    if falls < 999.0 { cue((falls + 0.35) / pace, "many wooden beads dropping and rattling to rest in a heap") }
+    cue(eats / pace, "deep suction swell into a wide, airy boom, then a soft shimmer")
+    film(k, "Dots", Dots { k, size, beats, home, wake, heap, falls, nodes, stars, eats, end }, bloodshot.Geometry3D {}, [], false)?
+}
+
+priv fn near_text(b: Beat, p: ui.canvas.Pt, room: f32) -> bool {
+    for g in b.gaps { if p.x > g.x - room && p.x < g.right() + room && p.y > g.y - room && p.y < g.bottom() + room { return true } }
+    false
+}
+
+/// Every dot let go and followed until it lies still, 60 pictures a second.
+priv fn drop_all(home: Vec<ui.canvas.Pt>, k: Look) -> Vec<Vec<ui.canvas.Pt>> {
+    let n = home.len()
+    let now = home.clone()
+    let was = home.clone()
+    let out: Vec<Vec<ui.canvas.Pt>> = [home.clone()]
+    let wide = BEAD * 2.0
+    for step in 0..180u64 {
+        let t = step.to_f32() / 120.0
+        for i in 0..n {
+            // The lowest go first, never quite together.
+            let wait = 0.16 * (1.0 - home[i].y / k.h) + 0.09 * (jitter(21u32, i) * 0.5 + 0.5)
+            if t < wait { continue }
+            let p = now[i]
+            let vx = (p.x - was[i].x) * 0.995
+            let vy = p.y - was[i].y
+            if t - wait < 0.009 { vx = 0.45 * jitter(22u32, i) }
+            was[i] = p
+            now[i] = spot(p.x + vx, p.y + vy + 3400.0 / 14400.0)
+        }
+        for _pass in 0..5u64 {
+            for i in 0..n { for j in i + 1..n {
+                let dx = now[j].x - now[i].x
+                let dy = now[j].y - now[i].y
+                let d2 = dx * dx + dy * dy
+                if d2 >= wide * wide || d2 < 0.0001 { continue }
+                let d = std.f32.sqrt(d2)
+                let push = (wide - d) / 2.0 / d
+                now[i] = spot(now[i].x - dx * push, now[i].y - dy * push)
+                now[j] = spot(now[j].x + dx * push, now[j].y + dy * push)
+            } }
+            for i in 0..n {
+                let p = now[i]
+                let floor = k.h - BEAD
+                if p.y > floor {
+                    // A little of the speed comes back, and the floor is rough.
+                    let hit = p.y - was[i].y
+                    was[i] = spot(mix(was[i].x, p.x, 0.12), floor + hit * 0.3)
+                    p = spot(p.x, floor)
+                }
+                if p.x < BEAD { p = spot(BEAD, p.y) }
+                if p.x > k.w - BEAD { p = spot(k.w - BEAD, p.y) }
+                now[i] = p
+            }
+        }
+        if step % 2 == 1 { out.push(now.clone()) }
+    }
+    out
+}
+
+/// Where the dots of the web go: a few huge ones out at the edges, the rest wherever there is most room.
+priv fn web_about(b: Beat, have: u64, k: Look, mid: ui.canvas.Pt) -> Vec<Node> {
+    let out: Vec<Node> = []
+    let many = if have == 0 { 70u64 } else { have }
+    let tied: u64 = 0
+    for i in 0..many {
+        let r: f32 = if i < 5 { 38.0 + 9.0 * jitter(31u32, i) } else if i < 14 { 19.0 + 5.0 * jitter(31u32, i) } else if i < 40 { 9.5 + 3.0 * jitter(31u32, i) } else { 3.2 + 1.2 * jitter(31u32, i) }
+        let best = spot(0.0, 0.0)
+        let room: f32 = 0.0 - 1000.0
+        for c in 0..26u64 {
+            let p = spot(k.w / 2.0 + k.w * 0.52 * jitter(32u32, i * 26 + c), k.h / 2.0 + k.h * 0.52 * jitter(33u32, i * 26 + c))
+            if near_text(b, p, r + 20.0) { continue }
+            let far = std.f32.sqrt((p.x - mid.x) * (p.x - mid.x) + (p.y - mid.y) * (p.y - mid.y))
+            let free = far - r - 70.0
+            if i < 5 { free = std.f32.min(free, (far - 0.42 * std.f32.min(k.w, k.h)) * 3.0) }
+            for o in out { free = std.f32.min(free, std.f32.sqrt((p.x - o.at.x) * (p.x - o.at.x) + (p.y - o.at.y) * (p.y - o.at.y)) - r - o.r) }
+            if free > room { room = free; best = p }
+        }
+        // No thread may cross the words.
+        let tie = i < 48
+        for q in 1..24u64 { let u = q.to_f32() / 24.0; if near_text(b, spot(mix(mid.x, best.x, u), mix(mid.y, best.y, u)), 5.0) { tie = false } }
+        if tie { tied += 1 }
+        out.push(Node { at: best, r, tie, when: 0.0, hot: tie && tied % 4 == 2 })
+    }
+    let n: u64 = 0
+    for i in 0..out.len() { if out[i].tie { out[i].when = b.types + (b.done - b.types) * (n * 7 % tied).to_f32() / tied.to_f32(); n += 1 } }
+    out
+}
+
+priv fn bead(mut stage: bloodshot.Stage, p: ui.canvas.Pt, r: f32, ink: ui.Color) {
+    if r < 0.15 { return }
+    stage.light(ui.engine.quad(ui.Rect.new(p.x - r, p.y - r, r * 2.0, r * 2.0), ui.Rect.zero(), ui.engine.QUAD_RECT, 0u32, r, 0.0, ink, ui.Color.clear(), 0.0, 0.0, 0.0, 1.0))
+}
+/// Past its size and back.
+pub fn pop(u: f32) -> f32 {
+    if u <= 0.0 { return 0.0 }
+    if u >= 1.0 { return 1.0 }
+    1.0 - std.f32.exp(-6.0 * u) * std.f32.cos(9.5 * u) * (1.0 - u)
+}
+priv fn Dots.mid(r: Dots) -> ui.canvas.Pt { spot(r.k.w / 2.0, if r.k.tall { 440.0 } else { r.k.h / 2.0 }) }
+
+priv fn Dots.beat(r: Dots, t: f32) -> u64 {
+    let n: u64 = 0
+    for i in 0..r.beats.len() { if t >= r.beats[i].at { n = i } }
+    n
+}
+
+/// The one dot's size, before it eats the page.
+priv fn Dots.hero(r: Dots, t: f32) -> f32 {
+    let b = r.beats[r.beat(t)]
+    if b.kind == SPLIT { return HERO * pop(t / 0.5) }
+    if b.kind == GRID { return HERO * (1.0 - ease_move((t - b.at) / 0.22)) }
+    if b.kind == WEB { return HERO * 1.15 * pop((t - b.at - 0.15) / 0.5) * (1.0 + 0.35 * ui.clamp01((t - b.types) / (b.done - b.types))) }
+    0.0
+}
+
+impl bloodshot.Painter for Dots {
+    fn draw(r: Dots, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        let k = r.k
+        let t0 = k.clock(sample)
+        let pace = hurry(k, r.end)
+        let t = t0 * pace
+        let b = r.beats[r.beat(t)]
+        let mid = r.mid()
+        let wide = std.f32.sqrt(k.w * k.w + k.h * k.h) * 0.62
+        let night = ui.clamp01((t - r.eats - 0.13) / (BITE - 0.13))
+        v0.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            k.ground(mut stage, mut v, t0, Shot { x: k.w / 2.0, y: k.h / 2.0, zoom: 1.0 })
+            if night < 1.0 {
+                // What was on the page when the dot began to eat it stays there.
+                let on = std.f32.min(t, r.eats - 0.001)
+                let was = r.beats[r.beat(on)]
+                if was.kind == WEB { r.threads(mut stage, v, was, t0, t) }
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: k.presence(t0) })
+                r.page_dots(mut stage, was, t)
+                bead(mut stage, mid, r.hero(on), k.accent)
+                r.words(mut stage, mut v, was, t0, on, k.ink, k.accent, false)
+            }
+            if t >= r.eats {
+                let bite = ui.clamp01((t - r.eats) / BITE)
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: k.presence(t0) })
+                if night < 1.0 {
+                    bead(mut stage, mid, mix(r.hero(r.eats - 0.001), wide, bite * bite * (3.0 - 2.0 * bite)), k.raw)
+                    bead(mut stage, mid, wide * night * night, rgb(0x0B0A09u32))
+                } else {
+                    stage.light(ui.engine.quad(ui.Rect.new(0.0, 0.0, k.w, k.h), ui.Rect.zero(), ui.engine.QUAD_RECT, 0u32, 0.0, 0.0, rgb(0x0B0A09u32), ui.Color.clear(), 0.0, 0.0, 0.0, 1.0))
+                }
+                if t > r.eats + BITE * 0.8 {
+                    r.sky(mut stage, t - r.eats - BITE * 0.8, b, t)
+                    r.words(mut stage, mut v, b, t0, t, rgb(0xFFFFFFu32), readable(k.raw, rgb(0x0B0A09u32)), true)
+                }
+            }
+        }
+    }
+}
+
+/// The small dots of the page: bursting into a grid, falling, heaped up, or flung out as a web.
+priv fn Dots.page_dots(r: Dots, mut stage: bloodshot.Stage, b: Beat, t: f32) {
+    let k = r.k
+    let mid = r.mid()
+    if b.kind == SPLIT { return }
+    let n = if b.kind == WEB { r.nodes.len() } else { r.home.len() }
+    for i in 0..n {
+        let p = mid
+        let size: f32 = 0.0
+        let ink = k.ink
+        if r.home.len() > 0 {
+            let h = r.home[i]
+            let g = r.beats[1]
+            let dx = h.x - mid.x
+            let dy = h.y - mid.y
+            let far = std.f32.sqrt(dx * dx + dy * dy)
+            let u = (t - g.at - far / 1900.0) / 0.5
+            let e = ease_out(u)
+            p = spot(mix(mid.x, h.x, e), mix(mid.y, h.y, e))
+            size = BEAD * pop(u)
+            let on = g.types + r.wake[i].to_f32() / RATE
+            if t >= on { ink = k.accent; size *= 1.0 + 0.7 * std.f32.exp(-7.0 * (t - on)) * ui.clamp01((t - on) / 0.05) }
+            if t > r.falls {
+                let f = (t - r.falls) * 60.0
+                let a = std.num.min<u64>(f.to_u64(), r.heap.len() - 1)
+                let c = std.num.min<u64>(a + 1, r.heap.len() - 1)
+                let part = ui.clamp01(f - a.to_f32())
+                p = spot(mix(r.heap[a][i].x, r.heap[c][i].x, part), mix(r.heap[a][i].y, r.heap[c][i].y, part))
+            }
+        }
+        if b.kind == WEB {
+            let o = r.nodes[i]
+            let u = (t - b.at - 0.12 * (jitter(35u32, i) * 0.5 + 0.5)) / 0.75
+            let e = ease_out(u)
+            let to = r.drifted(o.at, b, t)
+            p = spot(mix(p.x, to.x, e), mix(p.y, to.y, e))
+            size = mix(size, o.r, e)
+            ink = bloodshot.mix_color(ink, k.ink, ui.clamp01(u * 3.0))
+            let met = t - o.when - 0.3
+            if o.hot && met > 0.0 { ink = k.accent; size *= 1.0 + 0.45 * std.f32.exp(-7.0 * met) * ui.clamp01(met / 0.05) }
+        }
+        bead(mut stage, p, size, ink)
+    }
+}
+/// The web never stops opening out.
+priv fn Dots.drifted(r: Dots, p: ui.canvas.Pt, b: Beat, t: f32) -> ui.canvas.Pt {
+    let m = r.mid()
+    let z = 1.0 + 0.045 * (t - b.at)
+    turned(spot(m.x + (p.x - m.x) * z, m.y + (p.y - m.y) * z), 0.0 - 1.2 * (t - b.at), m)
+}
+priv fn Dots.threads(r: Dots, mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, b: Beat, t0: f32, t: f32) {
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: r.k.presence(t0) })
+    let m = r.mid()
+    for o in r.nodes {
+        if !o.tie { continue }
+        let u = ease_move((t - o.when) / 0.3)
+        if u <= 0.0 { continue }
+        let p = r.drifted(o.at, b, t)
+        let d = std.f32.sqrt((p.x - m.x) * (p.x - m.x) + (p.y - m.y) * (p.y - m.y))
+        let nx = (m.y - p.y) / d * 0.65
+        let ny = (p.x - m.x) / d * 0.65
+        let q = spot(mix(m.x, p.x, u), mix(m.y, p.y, u))
+        stage.fill_polygon([spot(m.x + nx, m.y + ny), spot(q.x + nx, q.y + ny), spot(q.x - nx, q.y - ny), spot(m.x - nx, m.y - ny)], if o.hot { r.k.accent } else { r.k.ink }, if o.hot { 1.0 } else { 0.75 })
+    }
+}
+
+/// Discs bursting from the middle, then drifting past with room left for the words.
+priv fn Dots.sky(r: Dots, mut stage: bloodshot.Stage, s: f32, b: Beat, t: f32) {
+    let k = r.k
+    let mid = r.mid()
+    let burst = ease_out(s / 1.1)
+    let go = 0.07 * s + 0.35 * burst
+    let gap = b.gaps[0]
+    for g in b.gaps { let x = std.f32.min(gap.x, g.x); let y = std.f32.min(gap.y, g.y); gap = ui.Rect.new(x, y, std.f32.max(gap.right(), g.right()) - x, std.f32.max(gap.bottom(), g.bottom()) - y) }
+    let open = ease_move((t - b.types + 0.35) / 0.6)
+    let a = (gap.w * 0.62 + 46.0) * open
+    let c = (gap.h * 0.75 + 34.0) * open
+    let tones: Vec<ui.Color> = [k.raw, bloodshot.mix_color(k.raw, rgb(0xFFF6E8u32), 0.7), bloodshot.mix_color(k.raw, rgb(0xD9B12Fu32), 0.85)]
+    // Specks too small to need to be round.
+    for i in 0..1000u64 {
+        let out = 0.72 * std.f32.sqrt(jitter(52u32, i) * 0.5 + 0.5) * (1.0 + 0.05 * s) * burst
+        let x = k.w * out * std.f32.cos(3.14159265 * jitter(51u32, i))
+        let y = k.h * out * std.f32.sin(3.14159265 * jitter(51u32, i))
+        if open > 0.0 && (x / a) * (x / a) + (y / c) * (y / c) < 1.0 { continue }
+        let q = 0.5 + 0.45 * (jitter(53u32, i) * 0.5 + 0.5)
+        stage.fill_polygon([spot(mid.x + x - q, mid.y + y), spot(mid.x + x, mid.y + y - q), spot(mid.x + x + q, mid.y + y), spot(mid.x + x, mid.y + y + q)], tones[i % 3], 0.6)
+    }
+    // The far ones first: each step of depth is drawn on its own.
+    for band in 0..12u64 {
+        for o in r.stars {
+            let deep = o.z - go
+            deep = deep - std.f32.floor(deep)
+            if 11 - std.num.min<u64>((deep * 12.0).to_u64(), 11) != band { continue }
+            let z = 0.1 + 0.9 * deep
+            let x = o.x / z * burst
+            let y = o.y / z * burst
+            if x * x > k.w * k.w || y * y > k.h * k.h { continue }
+            let size = o.r / z * ui.clamp01((1.0 - deep) * 9.0) * (0.35 + 0.65 * burst)
+            if open > 0.0 {
+                let d = std.f32.sqrt((x / a) * (x / a) + (y / c) * (y / c)) - size / c
+                size *= ui.clamp01((d - 0.95) * 3.0)
+            }
+            bead(mut stage, spot(mid.x + x, mid.y + y), size, bloodshot.mix_color(tones[o.tone.to_u64()], rgb(0x0B0A09u32), 0.55 * deep))
+        }
+    }
+}
+
+/// The line as far as it is typed, and the block that types it. The last one ends as the dot.
+priv fn Dots.words(r: Dots, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, b: Beat, t0: f32, t: f32, ink: ui.Color, mark: ui.Color, ends: bool) {
+    if t < b.types - 0.25 { return }
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: r.k.presence(t0) })
+    let n = (std.f32.max(0.0, t - b.types) * RATE).to_u64()
+    // Taken back before the dots move on.
+    let away = if b.kind == GRID { r.falls } else if b.kind == SPLIT && r.beats.len() > 2 { r.beats[1].at - b.chars.to_f32() / WIPE } else { 1000.0 }
+    if t > away {
+        let gone = ((t - away) * WIPE).to_u64()
+        if gone >= b.chars { return }
+        n = b.chars - gone
+    }
+    let em = r.size * EM
+    let at = spot(b.bits[0].x, b.bits[0].y)
+    for i in 0..b.bits.len() {
+        let w = b.bits[i]
+        if n < w.first { break }
+        let shown = std.num.min<u64>(n - w.first, w.count)
+        at = spot(w.x + shown.to_f32() * em, w.y)
+        if shown == w.count && i + 1 < b.bits.len() && n > w.first + w.count { at = spot(b.bits[i + 1].x, b.bits[i + 1].y) }
+        if shown > 0 { put(mut v, mut stage, "w$i", head_of(w.text, shown), w.x, w.y + r.size * 0.11, r.size, MONO, if w.lit { mark } else { ink }) }
+    }
+    let over = t - b.done
+    let blink = over > 0.0 && t < away && std.f32.sin(over * 11.0) < 0.0
+    let high = r.size * 0.92
+    let y = at.y + r.size * LINE / 2.0 - high / 2.0
+    if ends && over > 0.0 {
+        let u = ease_move(over / 0.3)
+        let side = mix(em * 0.9, r.size * 0.5, u)
+        let tall = mix(high, r.size * 0.5, u)
+        let base = y + high * 0.9
+        stage.light(ui.engine.quad(ui.Rect.new(at.x + 2.0, base - tall, side, tall), ui.Rect.zero(), ui.engine.QUAD_RECT, 0u32, u * side / 2.0, 0.0, bloodshot.mix_color(ink, mark, u), ui.Color.clear(), 0.0, 0.0, 0.0, 1.0))
+    } else if !blink {
+        stage.light(ui.engine.quad(ui.Rect.new(at.x + 2.0, y, em * 0.9, high), ui.Rect.zero(), ui.engine.QUAD_RECT, 0u32, 0.0, 0.0, ink, ui.Color.clear(), 0.0, 0.0, 0.0, 1.0))
+    }
+}
